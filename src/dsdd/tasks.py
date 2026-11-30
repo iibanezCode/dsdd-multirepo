@@ -305,7 +305,7 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         return {"proposal": ref, "task": task, "repo": repo, "state": "implementing", "commit": checkpoint,
                 "completed_phases": data["completed_phases"], "phase_blockers": impediments}
     requested = [p for p in proposal.points.values()
-                 if p.case in definition.get("cases", []) and p.mode == "automated" and not p.joint
+                 if p.case in definition.get("cases", []) and p.mode == "automated"
                  and any(link.repo == repo for link in p.links)]
     candidates = {**product.heads(), repo: candidate}
     for contract in scoped_contracts.values():

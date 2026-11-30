@@ -4,8 +4,9 @@ import sys
 import unittest
 
 from dsdd import git
+from dsdd.errors import Invalid
 from dsdd.storage import Store
-from dsdd.testing.suites import Suite, execute, history, signature
+from dsdd.testing.suites import Suite, execute, from_bytes, history, signature
 from dsdd.workspace import Product, Repo
 
 
@@ -35,7 +36,18 @@ Path("second.xml").write_text(
         self.candidates = {repo.name: sha}
         self.store = Store(self.home / "state")
         self.suite = Suite(repo.name, "default", (sys.executable, "verify.py", str(self.flag)),
-                           (repo.name,), (0,), ("first.xml", "second.xml"), (), (), (), True, None)
+                           (0,), ("first.xml", "second.xml"), (), (), (), True)
+
+    def test_suite_rejects_fields_outside_its_schema(self):
+        config = b"""schema: 1
+suites:
+  default:
+    command: [python, verify.py]
+    junit: [first.xml]
+    unsupported: true
+"""
+        with self.assertRaisesRegex(Invalid, "unsupported suite fields"):
+            from_bytes(config, "executor")
 
     def test_partial_report_cannot_prove_a_suite_and_retry_preserves_attempts(self):
         first = execute(self.store, self.product, "release", self.suite, self.candidates, {})

@@ -28,7 +28,6 @@ class Point:
     links: tuple[Link, ...]
     contract: str | None = None
     interaction: str | None = None
-    joint: bool = False
 
     @property
     def key(self):
@@ -40,6 +39,10 @@ def from_mapping(data, label="verification points") -> dict[str, Point]:
     for entry in sequence(data, label):
         if not isinstance(entry, dict):
             raise Invalid(f"{label}: expected point mappings")
+        unknown = set(entry) - {"case", "id", "mode", "platform", "steps", "expected",
+                                "participants", "tests", "contract", "interaction"}
+        if unknown:
+            raise Invalid(f"{label}: unsupported point fields: {', '.join(sorted(map(str, unknown)))}")
         case = identifier(entry.get("case"), "case ID", ID)
         point = identifier(entry.get("id"), "verification point ID")
         mode = entry.get("mode")
@@ -54,24 +57,19 @@ def from_mapping(data, label="verification points") -> dict[str, Point]:
                               str(link.get("classname", "")), string(link.get("name"), "JUnit name")))
         contract = entry.get("contract")
         interaction = entry.get("interaction")
-        joint = entry.get("joint", False)
-        if joint not in (True, False) or type(joint) is not bool:
-            raise Invalid(f"{case}/{point}: joint must be a boolean")
         if mode == "automated":
             if not links or len(set(links)) != len(links):
                 raise Invalid(f"{case}/{point}: declare unique automated tests")
-            if not joint and set(participants) != {link.repo for link in links}:
+            if set(participants) != {link.repo for link in links}:
                 raise Invalid(f"{case}/{point}: each participant needs a test")
-            if joint and len({(link.repo, link.suite) for link in links}) != 1:
-                raise Invalid(f"{case}/{point}: joint verification needs one executor suite")
-            if len(participants) > 1 and not joint and not (contract and interaction):
+            if len(participants) > 1 and not (contract and interaction):
                 raise Invalid(f"{case}/{point}: shared verification needs a contract interaction")
         elif links:
             raise Invalid(f"{case}/{point}: manual verification cannot link automated tests")
         item = Point(case, point, mode, string(entry.get("platform"), "verification platform"),
                      string(entry.get("steps"), "verification steps"), string(entry.get("expected"), "expected result"),
                      participants, tuple(links), identifier(contract, "contract") if contract else None,
-                     string(interaction, "contract interaction") if interaction else None, joint)
+                     string(interaction, "contract interaction") if interaction else None)
         if item.key in result:
             raise Invalid(f"Duplicate point {item.key}")
         result[item.key] = item
@@ -83,7 +81,7 @@ def mappings(points: list[Point] | tuple[Point, ...]) -> list[dict]:
         {"case": p.case, "id": p.point, "mode": p.mode, "platform": p.platform, "steps": p.steps,
          "expected": p.expected, "participants": list(p.participants),
          "tests": [vars(link) for link in p.links], **({"contract": p.contract} if p.contract else {}),
-         **({"interaction": p.interaction} if p.interaction else {}), **({"joint": True} if p.joint else {})}
+         **({"interaction": p.interaction} if p.interaction else {})}
         for p in points
     ]
 

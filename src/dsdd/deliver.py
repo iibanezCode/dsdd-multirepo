@@ -216,10 +216,7 @@ def prepare(product: Product, release: str, selected: list[str], requested: dict
             key = (link.repo, link.suite)
             if key not in available:
                 raise Blocked(f"{point.key}: missing suite {link.repo}/{link.suite}")
-            suite = available[key]
-            if point.joint and not set(point.participants).issubset(suite.participants):
-                raise Blocked(f"{point.key}: joint suite lacks one or more participants")
-            required[key] = suite
+            required[key] = available[key]
             data = scope.setdefault(key, {"contracts": {}, "points": {}})
             if point.contract:
                 data["contracts"][point.contract] = entry

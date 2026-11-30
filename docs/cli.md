@@ -61,13 +61,9 @@ suites:
     regression: true
 ```
 
-A joint suite lists the other repository IDs in `participants`. Its command
-sees the isolated checkout paths in the `DSDD_CHECKOUTS` JSON environment
-variable, the exact SHAs in `DSDD_CANDIDATES`, and a unique
-`DSDD_ATTEMPT_ID`. If it needs an instance, declare an `instance` mapping
-with `start`, `ready`, and `stop` argument arrays and an optional `timeout`
-in seconds. Use the attempt ID to allocate an instance and its resources
-independently. `exclusive` lists resources the harness serializes.
+A suite runs in an isolated checkout of its repository. Its command receives
+that checkout and commit in `DSDD_CHECKOUTS` and `DSDD_CANDIDATES`, and a unique
+`DSDD_ATTEMPT_ID`. `exclusive` lists resources the harness serializes.
 `environment` lists environment variables that affect attempt applicability.
 A completed attempt requires all declared JUnit files to parse.
 
@@ -131,14 +127,13 @@ points:
 ```
 
 For separate producer and consumer tests, link tests for each participant and
-name the `contract` and `interaction`. A joint point sets `joint: true`
-and names tests in its declared executor suite. Contracts name a path relative
-to `contracts/` and an optional frozen source `revision`.
+name the `contract` and `interaction`. Contracts name a path relative to
+`contracts/` and an optional frozen source `revision`.
 
 For a manual point, supply `--manual results.yaml` with `manual` entries
 containing `point` (such as `CORE-001/readiness`), `result`, and
-`instance`. For an external environment, the person's reported result is
-sufficient. The harness binds it to the selected candidates and the point.
+`instance`. The person identifies the available environment they used and
+reports the outcome. The harness binds it to the selected candidates and point.
 
 ## Structured command results
 

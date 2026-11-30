@@ -48,7 +48,7 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
     proposed_suites = {repo: path.read_bytes() for repo, path in suite_files.items()}
     for repo, content in proposed_suites.items():
         product.resolve_repo(repo)
-        suites.from_bytes(content, product, repo)
+        suites.from_bytes(content, repo)
     manifest = root / "product.yaml"
     staged = yaml_bytes(data)
     if manifest.exists() and manifest.read_bytes() != staged:

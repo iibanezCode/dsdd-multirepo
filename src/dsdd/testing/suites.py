@@ -9,7 +9,6 @@ import os
 import shutil
 import signal
 import subprocess
-import time
 import uuid
 
 from .. import git
@@ -24,14 +23,12 @@ class Suite:
     repo: str
     name: str
     command: tuple[str, ...]
-    participants: tuple[str, ...]
     complete: tuple[int, ...]
     junit: tuple[str, ...]
     requires: tuple[str, ...]
     resources: tuple[str, ...]
     environment: tuple[str, ...]
     regression: bool
-    instance: dict | None
 
 
 def _strings(raw, label):
@@ -48,7 +45,7 @@ def _command(raw, label):
     return values
 
 
-def from_bytes(raw: bytes | None, product: Product, repo: str) -> dict[str, Suite]:
+def from_bytes(raw: bytes | None, repo: str) -> dict[str, Suite]:
     if raw is None:
         return {}
     data = yaml_data(raw, f"{repo}/dsdd.yaml")
@@ -61,29 +58,19 @@ def from_bytes(raw: bytes | None, product: Product, repo: str) -> dict[str, Suit
         label = f"{repo}/{name}"
         if not isinstance(value, dict):
             raise Invalid(f"{label}: expected a mapping")
-        participants = _strings(value.get("participants", []), f"{label} participants")
-        for participant in participants:
-            product.resolve_repo(participant)
+        unknown = set(value) - {"command", "complete", "junit", "requires", "exclusive", "environment", "regression"}
+        if unknown:
+            raise Invalid(f"{label}: unsupported suite fields: {', '.join(sorted(map(str, unknown)))}")
         codes = sequence(value.get("complete", [0]), f"{label} complete codes")
         reports = _strings(value.get("junit"), f"{label} JUnit paths")
         if not reports or not codes or any(type(code) is not int or code not in range(256) for code in codes):
             raise Invalid(f"{label}: declare JUnit files and complete exit codes")
-        instance = value.get("instance")
-        if instance is not None:
-            if not isinstance(instance, dict):
-                raise Invalid(f"{label}: instance must be a mapping")
-            options = {key: _command(instance.get(key), f"{label} {key}") for key in ("start", "ready", "stop")}
-            timeout = instance.get("timeout", 30)
-            if type(timeout) is not int or timeout < 1:
-                raise Invalid(f"{label}: expected a positive readiness timeout")
-            instance = {**options, "timeout": timeout}
-        out[name] = Suite(repo, name, _command(value.get("command"), label),
-                          tuple(dict.fromkeys((repo, *participants))), tuple(codes),
+        out[name] = Suite(repo, name, _command(value.get("command"), label), tuple(codes),
                           tuple(relative_path(p, label) for p in reports),
                           _strings(value.get("requires", []), f"{label} requirements"),
                           _strings(value.get("exclusive", []), f"{label} resources"),
                           _strings(value.get("environment", []), f"{label} environment"),
-                          value.get("regression", True) is True, instance)
+                          value.get("regression", True) is True)
     return out
 
 
@@ -91,29 +78,28 @@ def configured(product: Product, candidates: dict[str, str]) -> dict[tuple[str, 
     out = {}
     for repo, sha in candidates.items():
         location = product.resolve_repo(repo).path
-        for name, suite in from_bytes(git.blob(location, sha, "dsdd.yaml"), product, repo).items():
+        for name, suite in from_bytes(git.blob(location, sha, "dsdd.yaml"), repo).items():
             out[repo, name] = suite
     return out
 
 
 def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict) -> tuple[str, dict]:
-    absent = set(suite.participants) - candidates.keys()
-    if absent:
-        raise Blocked(f"{suite.repo}/{suite.name}: missing candidate for {', '.join(sorted(absent))}")
+    if suite.repo not in candidates:
+        raise Blocked(f"{suite.repo}/{suite.name}: missing candidate for {suite.repo}")
     inputs = {
         "definition": asdict(suite),
-        "candidates": {name: candidates[name] for name in suite.participants},
+        "candidates": {suite.repo: candidates[suite.repo]},
         "contracts": contract_revisions,
         "environment": {key: digest(os.environ.get(key)) for key in suite.environment},
     }
     return digest(inputs), inputs
 
 
-def _run(command, cwd: Path, env: dict, log, *, timeout=None):
+def _run(command, cwd: Path, env: dict, log):
     process = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, start_new_session=True)
     try:
-        return process.wait(timeout=timeout)
+        return process.wait()
     except BaseException:
         try:
             os.killpg(process.pid, signal.SIGTERM)
@@ -179,14 +165,10 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
             with ExitStack() as stack:
                 for resource in sorted(suite.resources):
                     stack.enter_context(store.lock(f"suite resource/{resource}"))
-                checkouts = {
-                    name: stack.enter_context(git.isolated(product.resolve_repo(name).path, sha,
-                                                           store.path / "worktrees"))
-                    for name, sha in inputs["candidates"].items()
-                }
-                env = {**os.environ, "DSDD_CHECKOUTS": json.dumps({k: str(v) for k, v in checkouts.items()}),
+                repo = product.resolve_repo(suite.repo)
+                cwd = stack.enter_context(git.isolated(repo.path, candidates[repo.name], store.path / "worktrees"))
+                env = {**os.environ, "DSDD_CHECKOUTS": json.dumps({repo.name: str(cwd)}),
                        "DSDD_CANDIDATES": json.dumps(inputs["candidates"]), "DSDD_ATTEMPT_ID": attempt_id}
-                cwd = checkouts[suite.repo]
                 unavailable = [command for command in suite.requires if shutil.which(command) is None]
                 if unavailable:
                     raise Blocked(f"Missing requirements: {', '.join(unavailable)}")
@@ -195,20 +177,6 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                     if path.is_file():
                         path.unlink()
                 log = stack.enter_context((folder / "suite.log").open("wb"))
-                spec = suite.instance
-                if spec:
-                    def stop():
-                        status = _run(spec["stop"], cwd, env, log, timeout=spec["timeout"])
-                        if status:
-                            raise Blocked(f"Instance cleanup failed ({status})")
-                    stack.callback(stop)
-                    if _run(spec["start"], cwd, env, log, timeout=spec["timeout"]):
-                        raise Blocked("Instance startup failed")
-                    deadline = time.monotonic() + spec["timeout"]
-                    while _run(spec["ready"], cwd, env, log, timeout=spec["timeout"]):
-                        if time.monotonic() >= deadline:
-                            raise Blocked("Instance readiness timed out")
-                        time.sleep(0.25)
                 record["exit_code"] = _run(suite.command, cwd, env, log)
                 record["complete"] = record["exit_code"] in suite.complete
                 if not record["complete"]:
@@ -230,7 +198,7 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         except KeyboardInterrupt:
             record.update(complete=False, state="interrupted", diagnostic="Suite interrupted")
             raise
-        except (OSError, Blocked, Invalid, subprocess.TimeoutExpired) as error:
+        except (OSError, Blocked, Invalid) as error:
             record.update(complete=False, state="finished", diagnostic=str(error))
         finally:
             record["finished"] = now()
