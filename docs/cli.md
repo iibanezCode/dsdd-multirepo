@@ -139,3 +139,23 @@ For a manual point, supply `--manual results.yaml` with `manual` entries
 containing `point` (such as `CORE-001/readiness`), `result`, and
 `instance`. For an external environment, the person's reported result is
 sufficient. The harness binds it to the selected candidates and the point.
+
+## Structured command results
+
+The JSON responses contain the same actions, blockers, and results as the
+terminal. The following fields are the primary interface for integrations.
+
+| Command | Response fields |
+| --- | --- |
+| `status` | `product`, optional `proposal`, `task`, and `repo` scope, `modules`, `tasks`, `operations`, `actions`, `recommended`, and `findings`. An action has `id`, `command`, and `reason`. |
+| `validate` | `product`, `valid`, `diagnostics`, and `actions`. A diagnostic has `code`, `message`, `scope`, and `severity`. |
+| `show` | The requested ID, module, proposal, or local plan. A proposal item includes `revision`, `operation`, `before`, and `after`. Removed items have an empty `after`. |
+| `integrate` | `state`, `repo`, `proposal`, `task`, `destination`, `source_sha`, `destination_sha`, `approval`, and `files`. A successful integration also includes `commit` and `approved_by`. |
+| `deliver` | `release`, `state`, `proposals`, `candidates`, `matrix`, `blockers`, `untraced`, and `suites`. The matrix lists each point's mode, platform, result, inclusion reason, attempts, and any recorded manual result or accepted exception. |
+| Blocked mutation | `state`, `operation`, and either `error` or `blockers`. An agent question also includes `pending`. |
+
+Blocked deliveries keep their evidence on a local Git ref at
+`refs/dsdd/evidence/RELEASE`. Inspect the current issues file with
+`git show refs/dsdd/evidence/RELEASE:release/RELEASE/issues.md`. A verified
+close publishes the release evidence and catalog in one commit on the docs
+integration branch.

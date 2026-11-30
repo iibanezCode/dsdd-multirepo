@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 import re
 
 from . import agents, git, specs
-from .catalog import Catalog, Effect, PREFIX, effects, materialize, parse
+from .catalog import Catalog, Effect, PREFIX, effects, parse, value_of
 from .errors import Blocked, Invalid
 from .points import Point, check_case_points, from_mapping
 from .publish import docs_commit, read_mapping
@@ -289,6 +289,18 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
     data, deltas = _allocate(product, base, data, deltas)
     changes = _change_set(product, data, deltas, base)
     tasks = _validate_tasks(product, data, changes)
+    renames = data.get("renames", {})
+    if not isinstance(renames, dict) or len(set(renames.values())) != len(renames):
+        raise Invalid("renames must map old IDs to distinct new IDs")
+    if renames and data.get("maintenance") is not True:
+        raise Blocked("ID renames require a maintenance proposal")
+    for previous, replacement in renames.items():
+        retired = changes.get(previous)
+        added = changes.get(replacement)
+        if not retired or retired.operation != "removed" or not added or added.operation != "new":
+            raise Blocked(f"ID rename must retire {previous} and add {replacement} together")
+        if retired.before.kind != added.after.kind:
+            raise Blocked("ID rename cannot change the item type")
     if not tasks:
         raise Blocked("A frozen proposal needs at least one task")
     catalog = Catalog.read(product.root, base)
@@ -349,8 +361,18 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
             finding = decision.get("finding")
             if finding and finding not in discovered:
                 raise Invalid(f"Unknown finding {finding}")
-            string(decision.get("decision"), "finding decision")
+            disposition = string(decision.get("decision"), "finding decision")
             string(decision.get("reason"), "decision explanation")
+            if case := decision.get("case"):
+                effect = changes.get(case)
+                if not finding or not effect or effect.operation != "new" or effect.after.kind != "case":
+                    raise Invalid("A case added in review must link to the finding and its new case ID")
+            if disposition == "known-defect":
+                effect = changes.get(decision.get("defect"))
+                if not finding or not effect or not effect.after or effect.after.kind != "defect":
+                    raise Invalid("A known defect decision needs its catalog defect and source finding")
+                if value_of(effect.after, "Finding") != finding:
+                    raise Invalid("The known defect must cite the source finding")
             decision.setdefault("actor", product.actor)
         data["previous"] = original.revision
         data["review"] = {"reason": reason, "actor": product.actor}

@@ -96,6 +96,10 @@ def JUnit_name(name: str) -> str:
     return re.sub(r"\(\)$", "", name.strip())
 
 
+def attempt_for(attempts: dict, point: Point, link: Link):
+    return attempts.get((link.repo, link.suite, point.key), attempts.get((link.repo, link.suite)))
+
+
 def evaluate(point: Point, attempts: dict, manual: dict, *, local_repo: str | None = None) -> str:
     if point.mode == "manual":
         return manual.get(point.key, {}).get("result", "pending")
@@ -104,7 +108,7 @@ def evaluate(point: Point, attempts: dict, manual: dict, *, local_repo: str | No
         return "pending"
     results = []
     for link in links:
-        evidence = attempts.get((link.repo, link.suite))
+        evidence = attempt_for(attempts, point, link)
         tests = [] if not evidence or not evidence["complete"] else [
             test["status"] for test in evidence["tests"]
             if test["classname"] == link.classname and JUnit_name(test["name"]) == JUnit_name(link.name)

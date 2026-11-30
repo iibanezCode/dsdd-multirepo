@@ -355,7 +355,9 @@ def finding(product: Product, store: Store, ref: str, task: str, repo: str, *,
              "blocks": blocking, "actor": product.actor, **({"phase": phase} if phase else {})}
     data["findings"].append(entry)
     sha = _write_record(cwd, target, data, f"docs: record finding {entry['id']}")
-    return {"finding": entry, "commit": sha}
+    archive = f"refs/dsdd/archived/{ref}/{task}/{repo}"
+    git.run(repo_obj.path, "update-ref", archive, sha)
+    return {"finding": entry, "commit": sha, "archive": archive}
 
 
 def _migrations(path: Path, candidate: str):

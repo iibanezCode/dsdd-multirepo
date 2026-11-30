@@ -38,7 +38,8 @@ def evidence(product: Product, document, candidates: dict, *, required=True):
 
 
 def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
-        source: Path | None, name: str | None, points_file: Path | None, close: bool, provider: str | None):
+        source: Path | None, name: str | None, points_file: Path | None, close: bool, provider: str | None,
+        map_file: Path | None = None, references: list[Path] | None = None):
     heads = product.heads()
     parent = heads[product.docs.name]
     if prefix is None:
@@ -48,8 +49,17 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
     current = git.blob(product.root, parent, target)
     map_data = read_mapping(product.root, parent, "specs/_map.yaml", {"modules": {}, "baseline": {}})
     all_points = read_mapping(product.root, parent, "specs/_points.yaml", {"points": []})
+    if map_data["modules"].get(prefix, {}).get("state") == "closed":
+        raise Blocked(f"Update closed module {prefix} through a proposal")
+    supplied = []
+    for path in references or []:
+        with path.open("rb") as stream:
+            excerpt = stream.read(16001)
+        if len(excerpt) > 16000:
+            raise Invalid(f"Provide a relevant reference excerpt of at most 16000 bytes: {path.name}")
+        supplied.append({"path": str(path), "sha256": digest(excerpt), "text": excerpt.decode()})
     snapshot = {"module": prefix, "name": name or prefix, "sources": heads, "target": target,
-                "draft_hash": digest(current) if current else None}
+                "draft_hash": digest(current) if current else None, "references": supplied}
     fingerprint = digest(snapshot)
     gathered = operation["steps"].get("inventory")
     if gathered and gathered.get("sources") == heads:
@@ -102,6 +112,46 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
         if any(point.case not in new_ids for point in replacement.values()):
             raise Invalid("Points file may only update cases in the current module")
         all_points["points"] = kept + incoming_points["points"]
+    map_data["baseline"] = {**map_data["baseline"], **heads}
+    entry_ids = {entry["id"]: entry for entry in map_data.get("entries", [])}
+    for entry in scanned["entries"]:
+        identity = entry["id"].partition(" @")[0]
+        if ":page " in identity:
+            repository, route = identity.split(":page ", 1)
+            identity = f"{repository}:{route}"
+        if identity in entry_ids and entry_ids[identity].get("path") == entry.get("path"):
+            continue
+        entry_ids.setdefault(entry["id"], entry)
+    if map_file:
+        entries = yaml_data(map_file.read_bytes(), str(map_file)).get("entries", [])
+        if not isinstance(entries, list):
+            raise Invalid("Map entries must be a list")
+        requirements = {item.id for item in document.items if item.kind == "requirement"}
+        for entry in entries:
+            if not isinstance(entry, dict) or not entry.get("id"):
+                raise Invalid("Map entries require an ID")
+            repo_name = string(entry.get("repo"), "map repository")
+            repo = product.resolve_repo(repo_name)
+            path = string(entry.get("path"), "map path")
+            if git.blob(repo.path, heads[repo_name], path) is None:
+                raise Blocked(f"Map entry does not resolve at the pinned commit: {repo_name}/{path}")
+            if not entry.get("requirements") or set(entry["requirements"]) - requirements:
+                raise Invalid("Map entries must identify requirements of this module")
+            entry_ids[entry["id"]] = {**entry, "module": prefix, "sha": heads[repo_name],
+                                      "state": "verified" if close else "inferred"}
+    for entry in entry_ids.values():
+        for item in document.items:
+            if item.kind != "requirement":
+                continue
+            links = [EVIDENCE.fullmatch(line.removeprefix("- **Evidence** (internal):").strip().removeprefix("- "))
+                     for line in item.parts.get("Evidence", ())]
+            if any(match and (match[1], match[3], match[5]) == (entry["repo"], entry["path"], entry["symbol"])
+                   for match in links):
+                entry.update(module=prefix, state="verified" if close else "inferred")
+                entry["requirements"] = sorted(set(entry["requirements"]) | {item.id})
+    map_data["entries"] = list(entry_ids.values())
+    map_data["modules"][prefix] = {"name": name or prefix, "state": "closed" if close else "draft",
+                                  "sources": heads}
     if close:
         if not document.items:
             raise Blocked(f"{prefix}: a closed module must define behavior")
@@ -117,27 +167,10 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
                          for repo, sha in heads.items()}
             reviewer = agents.settings(product.providers, provider, "spec-verifier")
             agents.completed(agents.invoke(store, operation, reviewer, "spec-verifier",
-                                           {**snapshot, "spec": content},
+                                           {**snapshot, "spec": content, "proposed_map": map_data,
+                                            "points": [p for p in all_points["points"]
+                                                       if p["case"] in {item.id for item in document.items}]},
                                            Path(checkouts[product.docs.name]), checkouts=checkouts), operation, "spec-verifier")
-    if map_data["modules"].get(prefix, {}).get("state") == "closed":
-        raise Blocked(f"Update closed module {prefix} through a proposal")
-    map_data["baseline"] = {**map_data["baseline"], **heads}
-    entry_ids = {entry["id"]: entry for entry in map_data.get("entries", [])}
-    for entry in scanned["entries"]:
-        entry_ids.setdefault(entry["id"], entry)
-    for entry in entry_ids.values():
-        for item in document.items:
-            if item.kind != "requirement":
-                continue
-            links = [EVIDENCE.fullmatch(line.removeprefix("- **Evidence** (internal):").strip().removeprefix("- "))
-                     for line in item.parts.get("Evidence", ())]
-            if any(match and (match[1], match[3], match[5]) == (entry["repo"], entry["path"], entry["symbol"])
-                   for match in links):
-                entry.update(module=prefix, state="verified" if close else "inferred")
-                entry["requirements"] = sorted(set(entry["requirements"]) | {item.id})
-    map_data["entries"] = list(entry_ids.values())
-    map_data["modules"][prefix] = {"name": name or prefix, "state": "closed" if close else "draft",
-                                  "sources": heads}
     new = docs_commit(product, store, parent, {
         target: content.encode(), "specs/_map.yaml": yaml_bytes(map_data),
         **({"specs/_points.yaml": yaml_bytes(all_points)} if incoming_points else {}),

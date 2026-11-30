@@ -9,7 +9,7 @@ from . import contracts as contract_copies
 from . import git, proposals, specs, tasks
 from .catalog import Catalog, EVIDENCE, Effect, materialize
 from .errors import Blocked, Invalid
-from .points import JUnit_name, Point, evaluate, from_mapping, mappings, point_signature
+from .points import JUnit_name, Point, attempt_for, evaluate, from_mapping, mappings, point_signature
 from .publish import docs_commit, evidence_commit, read_mapping
 from .storage import Store, atomic, digest, identifier, inside, now, sequence, string, yaml_bytes, yaml_data
 from .testing import suites
@@ -251,6 +251,37 @@ def _records(store, namespace, delivery, *, run=None, retry=False):
     return output
 
 
+def _point_attempts(store: Store, namespace: str, delivery: Delivery, active: dict) -> dict:
+    by_point = dict(active)
+    missing = {key for key, scope in delivery.suite_contracts.items()
+               if key not in active and scope.get("points")}
+    if not missing:
+        return by_point
+    expected = {}
+    for key in missing:
+        _, current = suites.signature(delivery.suites[key], delivery.candidates, delivery.suite_contracts[key])
+        expected[key] = digest({field: value for field, value in current.items() if field != "contracts"})
+    root = store.path / "attempts" / namespace
+    for path in root.glob("*/index.json"):
+        for record in suites.history(store, namespace, path.parent.name):
+            if record["state"] == "running":
+                continue
+            inputs = record["inputs"]
+            key = (inputs["definition"]["repo"], inputs["definition"]["name"])
+            if key not in missing or expected[key] != digest(
+                {field: value for field, value in inputs.items() if field != "contracts"}
+            ):
+                continue
+            scope = delivery.suite_contracts[key]
+            for point, fingerprint in inputs["contracts"].get("points", {}).items():
+                if scope["points"].get(point) != fingerprint:
+                    continue
+                point_key = (*key, point)
+                if point_key not in by_point or record["started"] > by_point[point_key]["started"]:
+                    by_point[point_key] = record
+    return by_point
+
+
 def _manual(store: Store, namespace: str, delivery: Delivery, product: Product, manual: list[dict], exceptions: list[dict]):
     path = f"manual/{namespace}.json"
     record = store.read(path, {"manual": [], "exceptions": []})
@@ -276,7 +307,8 @@ def _manual(store: Store, namespace: str, delivery: Delivery, product: Product, 
     return record
 
 
-def _matrix(delivery, attempts, record):
+def _matrix(delivery, attempts, record, evidence_by_point=None):
+    applicable = attempts if evidence_by_point is None else evidence_by_point
     manual = {}
     for entry in record["manual"]:
         point = delivery.points.get(entry["point"])
@@ -285,15 +317,15 @@ def _matrix(delivery, attempts, record):
     required_points = []
     blockers = []
     for key, point in sorted(delivery.points.items()):
-        status = evaluate(point, attempts, manual)
-        attempt_ids = sorted({attempts[(link.repo, link.suite)]["id"]
-                              for link in point.links if (link.repo, link.suite) in attempts})
+        status = evaluate(point, applicable, manual)
+        attempt_ids = sorted({attempt["id"] for link in point.links
+                              if (attempt := attempt_for(applicable, point, link))})
         failure_attempts = set()
         if point.mode == "manual" and status == "failed" and manual[key].get("id"):
             failure_attempts.add(manual[key]["id"])
             attempt_ids.append(manual[key]["id"])
         for link in point.links:
-            attempt = attempts.get((link.repo, link.suite))
+            attempt = attempt_for(applicable, point, link)
             if attempt and attempt["complete"] and any(
                 test["status"] == "failed" and test["classname"] == link.classname
                 and JUnit_name(test["name"]) == JUnit_name(link.name) for test in attempt["tests"]
@@ -457,7 +489,7 @@ def _deliver(product: Product, store: Store, release: str, selected: list[str], 
         with store.lock(f"{product.key}/delivery-metadata/{release}"):
             record = _manual(store, namespace, prepared, product, manual, exceptions)
         attempts = _records(store, namespace, prepared, run=product, retry=retry)
-    matrix, blockers = _matrix(prepared, attempts, record)
+    matrix, blockers = _matrix(prepared, attempts, record, _point_attempts(store, namespace, prepared, attempts))
     result = {"release": release, "state": "preview" if preview else "blocked" if blockers else "delivered",
               "proposals": {p.id: p.revision for p in prepared.proposals}, "candidates": prepared.candidates,
               "matrix": matrix, "blockers": blockers, "untraced": prepared.untraced,

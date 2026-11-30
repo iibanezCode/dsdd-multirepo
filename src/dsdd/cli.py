@@ -29,6 +29,8 @@ def _parser():
     catalog.add_argument("--file", type=Path)
     catalog.add_argument("--name")
     catalog.add_argument("--points", type=Path)
+    catalog.add_argument("--map", type=Path, help="confirmed entry point references for the selected module")
+    catalog.add_argument("--reference", type=Path, action="append", default=[], help="relevant reference excerpt")
     catalog.add_argument("--close", action="store_true")
     catalog.add_argument("--provider", choices=("codex", "claude"))
 
@@ -153,7 +155,8 @@ def _dispatch(args, product, cwd, store, operation):
                                 replace_instructions=args.replace_claude, run_suites=args.run_suites)
     if command == "specs":
         return specs.run(product, store, operation, args.module, source=path(args.file), name=args.name,
-                         points_file=path(args.points), close=args.close, provider=args.provider)
+                         points_file=path(args.points), close=args.close, provider=args.provider,
+                         map_file=path(args.map), references=[path(value) for value in args.reference])
     if command in {"propose", "review"}:
         return proposals.compose(product, store, operation, args.proposal, file=path(args.file),
                                  paths=[path(value) for value in args.delta], objective=args.objective,
