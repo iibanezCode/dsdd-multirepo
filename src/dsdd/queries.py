@@ -8,7 +8,7 @@ from .catalog import Catalog
 from .errors import Blocked, Invalid
 from .points import from_mapping
 from .publish import read_mapping
-from .storage import Store
+from .storage import Store, digest, inside
 from .testing import suites
 from .workspace import Product
 
@@ -81,7 +81,23 @@ def validate(product: Product, store: Store, selected: str | None, task_id: str 
         diagnostics.append({"code": "configuration", "message": str(error),
                             "scope": product.name, "severity": "error"})
     result = status(product, store, selected, task_id, repo_id)
+    plans_checked = set()
     for row in result["tasks"]:
+        if row["state"] in {"implemented", "integrated"}:
+            scope = f"{row['proposal']}/{row['task']}/{row['repo']}"
+            repository = product.resolve_repo(row["repo"])
+            plan_path = tasks.record_path(row["proposal"], row["task"])
+            plan = read_mapping(repository.path, row["commit"], plan_path, {})
+            for evidence in plan.get("local_attempts", []):
+                attempt = evidence.get("attempt")
+                if attempt in plans_checked or not evidence.get("artifact_dir"):
+                    continue
+                plans_checked.add(attempt)
+                for name, checksum in evidence["reports"].items():
+                    report = inside(store.path, evidence["artifact_dir"] + "/" + name)
+                    if not report.is_file() or digest(report.read_bytes()) != checksum:
+                        diagnostics.append({"code": "changed-local-evidence", "scope": scope, "severity": "error",
+                                            "message": f"Local attempt {attempt} has missing or changed JUnit"})
         for blocker in row["blockers"]:
             diagnostics.append({"code": "task-blocked", "message": blocker["message"],
                                 "scope": f"{row['proposal']}/{row['task']}/{row['repo']}", "severity": "error"})

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from pathlib import Path
 import re
+import uuid
 
 from . import contracts as contract_copies
 from . import git, proposals, specs, tasks
@@ -93,7 +94,7 @@ def _reversed(repo, ref, task, candidate, plan, reversals):
         if not git.ancestor(repo.path, original, correction) or not git.ancestor(repo.path, correction, candidate):
             continue
         paths = git.changed(repo.path, plan["base"], original)
-        paths.discard(tasks.record_path(ref, task))
+        paths = {path for path in paths if not path.startswith(proposals.task_prefix(ref, task) + "/")}
         if all(git.blob(repo.path, plan["base"], path) == git.blob(repo.path, candidate, path) for path in paths):
             return True
     return False
@@ -229,17 +230,24 @@ def prepare(product: Product, release: str, selected: list[str], requested: dict
                     full_contracts, required, scope, plans, untraced)
 
 
-def _records(store, namespace, delivery, *, run=False, retry=False):
+def _records(store, namespace, delivery, *, run=None, retry=False):
     output = {}
     for key, suite in delivery.suites.items():
         requirements = delivery.suite_contracts[key]
         signature, _ = suites.signature(suite, delivery.candidates, requirements)
         history = suites.history(store, namespace, signature)
+        latest = history[-1] if history else None
         if run:
+            required = {(link.classname, JUnit_name(link.name)) for point in delivery.points.values()
+                        for link in point.links if (link.repo, link.suite) == key}
+            statuses = {(test["classname"], JUnit_name(test["name"])) for test in latest["tests"]
+                        if test["status"] == "passed"} if latest else set()
+            repeat = bool(retry and latest and (not latest["complete"] or required - statuses
+                          or any(test["status"] == "failed" for test in latest["tests"])))
             output[key] = suites.execute(store, run, namespace, suite, delivery.candidates, requirements,
-                                         retry=retry)
-        elif history:
-            output[key] = history[-1]
+                                         retry=repeat)
+        elif latest:
+            output[key] = latest
     return output
 
 
@@ -254,9 +262,10 @@ def _manual(store: Store, namespace: str, delivery: Delivery, product: Product, 
         instance = string(entry.get("instance"), f"{key} instance or external environment")
         signature = point_signature(point, delivery.candidates, delivery.contracts.get(point.contract))
         saved = {"point": key, "signature": signature, "instance": instance,
-                 "result": entry["result"], "actor": product.actor, "recorded": now()}
-        if not any(all(old.get(k) == v for k, v in saved.items() if k != "recorded") for old in record["manual"][-1:]):
-            record["manual"].append(saved)
+                 "result": entry["result"], "actor": product.actor}
+        prior = next((old for old in reversed(record["manual"]) if old["point"] == key), None)
+        if prior is None or any(prior.get(k) != v for k, v in saved.items()):
+            record["manual"].append({**saved, "id": uuid.uuid4().hex[:16], "recorded": now()})
     for entry in exceptions:
         saved = {key: string(entry.get(key), f"exception {key}") for key in ("point", "defect", "attempt", "reason")}
         saved["actor"] = product.actor
@@ -280,6 +289,9 @@ def _matrix(delivery, attempts, record):
         attempt_ids = sorted({attempts[(link.repo, link.suite)]["id"]
                               for link in point.links if (link.repo, link.suite) in attempts})
         failure_attempts = set()
+        if point.mode == "manual" and status == "failed" and manual[key].get("id"):
+            failure_attempts.add(manual[key]["id"])
+            attempt_ids.append(manual[key]["id"])
         for link in point.links:
             attempt = attempts.get((link.repo, link.suite))
             if attempt and attempt["complete"] and any(
@@ -287,7 +299,8 @@ def _matrix(delivery, attempts, record):
                 and JUnit_name(test["name"]) == JUnit_name(link.name) for test in attempt["tests"]
             ):
                 failure_attempts.add(attempt["id"])
-        accepted = [item for item in record["exceptions"] if item["point"] == key
+        accepted = [item for item in record["exceptions"] if delivery.reasons[key] != "approved proposal"
+                    and item["point"] == key
                     and item["attempt"] in failure_attempts
                     and item["defect"] in delivery.catalog.items
                     and delivery.catalog.items[item["defect"]].kind == "defect"]

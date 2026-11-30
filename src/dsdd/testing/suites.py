@@ -148,8 +148,23 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
     key, inputs = signature(suite, candidates, contracts)
     base = f"attempts/{namespace}/{key}"
     lease = f"{product.key}/{namespace}/{suite.repo}/{suite.name}"
-    with store.lock(lease, wait=False):
+    with ExitStack() as lease_scope:
+        try:
+            lease_scope.enter_context(store.lock(lease, wait=False))
+        except Blocked as error:
+            root = store.path / "attempts" / namespace
+            active = next((record for path in root.glob("*/index.json")
+                           for record in store.read(path.relative_to(store.path).as_posix(), [])
+                           if record["state"] == "running"
+                           and record["inputs"]["definition"]["repo"] == suite.repo
+                           and record["inputs"]["definition"]["name"] == suite.name), None)
+            if active:
+                raise Blocked(f"{suite.repo}/{suite.name}: attempt {active['id']} is running") from error
+            raise
         attempts = history(store, namespace, key)
+        if attempts and attempts[-1]["state"] == "running":
+            attempts[-1].update(state="interrupted", finished=now(), diagnostic="Previous runner stopped before recording")
+            store.write(f"{base}/index.json", attempts)
         if attempts and not retry:
             return attempts[-1]
         attempt_id = uuid.uuid4().hex[:16]
@@ -215,7 +230,7 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         except KeyboardInterrupt:
             record.update(complete=False, state="interrupted", diagnostic="Suite interrupted")
             raise
-        except (OSError, Blocked, subprocess.TimeoutExpired) as error:
+        except (OSError, Blocked, Invalid, subprocess.TimeoutExpired) as error:
             record.update(complete=False, state="finished", diagnostic=str(error))
         finally:
             record["finished"] = now()
