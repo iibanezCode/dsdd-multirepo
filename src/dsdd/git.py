@@ -1,0 +1,186 @@
+"""Git objects, checkout discovery, and conditional local publication."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import os
+import re
+import subprocess
+
+from .errors import Blocked, Invalid
+from .storage import relative_path
+
+
+def run(path: Path, *args: str, data=None, check=True) -> subprocess.CompletedProcess:
+    result = subprocess.run(
+        ["git", "-C", str(path), *args], input=data, capture_output=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
+    )
+    if check and result.returncode:
+        raise Blocked(result.stderr.decode(errors="replace").strip()
+                      or f"Git {args[0]} failed in {path}")
+    return result
+
+
+def text(result: subprocess.CompletedProcess) -> str:
+    return result.stdout.decode(errors="surrogateescape").rstrip("\n")
+
+
+def root(path: Path) -> Path:
+    result = run(path, "rev-parse", "--show-toplevel", check=False)
+    if result.returncode:
+        raise Invalid(f"Not a Git checkout: {path}")
+    return Path(text(result)).resolve()
+
+
+def common(path: Path) -> Path:
+    return Path(text(run(path, "rev-parse", "--path-format=absolute", "--git-common-dir"))).resolve()
+
+
+def branch_ref(path: Path, name: str) -> str:
+    ref = name if name.startswith("refs/heads/") else f"refs/heads/{name}"
+    if run(path, "check-ref-format", ref, check=False).returncode:
+        raise Invalid(f"Invalid local branch: {name}")
+    return ref
+
+
+def head_ref(path: Path) -> str | None:
+    result = run(path, "symbolic-ref", "--quiet", "HEAD", check=False)
+    return text(result) if result.returncode == 0 else None
+
+
+def resolve(path: Path, ref: str, *, required=True) -> str | None:
+    result = run(path, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}", check=False)
+    if result.returncode == 0:
+        return text(result)
+    if required:
+        raise Blocked(f"Missing commit {ref} in {path}")
+    return None
+
+
+def blob(path: Path, sha: str, name: str) -> bytes | None:
+    relative_path(name, "Git path")
+    if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", sha):
+        raise Invalid(f"Git reads require a full commit SHA: {sha}")
+    resolve(path, sha)
+    entry = run(path, "ls-tree", "-z", sha, "--", name).stdout
+    if not entry:
+        return None
+    metadata = entry.split(b"\t", 1)[0].split()
+    if metadata[0] not in (b"100644", b"100755") or metadata[1] != b"blob":
+        raise Invalid(f"{name} at {sha} is not a regular file")
+    return run(path, "cat-file", "blob", metadata[2].decode()).stdout
+
+
+def files(path: Path, sha: str, *folders: str) -> list[str]:
+    return [name for name in text(run(
+        path, "ls-tree", "-r", "--name-only", "-z", sha, "--", *folders
+    )).split("\0") if name]
+
+
+def refs(path: Path, prefix: str) -> dict[str, str]:
+    output = text(run(path, "for-each-ref", "--format=%(refname) %(objectname)", prefix))
+    return dict(line.split(" ", 1) for line in output.splitlines() if line)
+
+
+def ancestor(path: Path, older: str, newer: str) -> bool:
+    result = run(path, "merge-base", "--is-ancestor", older, newer, check=False)
+    if result.returncode not in (0, 1):
+        raise Blocked(result.stderr.decode(errors="replace").strip())
+    return result.returncode == 0
+
+
+def changed(path: Path, old: str, new: str) -> set[str]:
+    report = text(run(path, "diff", "--name-only", "--no-renames", "-z", old, new, "--"))
+    return set(filter(None, report.split("\0")))
+
+
+def clean(path: Path) -> bool:
+    return not run(path, "status", "--porcelain=v1", "--untracked-files=all", "-z").stdout
+
+
+@dataclass(frozen=True)
+class Worktree:
+    path: Path
+    branch: str | None
+
+
+def worktrees(path: Path) -> list[Worktree]:
+    records = text(run(path, "worktree", "list", "--porcelain", "-z")).split("\0\0")
+    result = []
+    for record in filter(None, records):
+        pairs = dict(item.split(" ", 1) for item in record.split("\0") if " " in item)
+        result.append(Worktree(Path(pairs["worktree"]), pairs.get("branch")))
+    return result
+
+
+@contextmanager
+def isolated(path: Path, sha: str, folder: Path, *, prefix="checkout-"):
+    folder.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=prefix, dir=folder) as temp:
+        checkout = Path(temp) / "tree"
+        run(path, "worktree", "add", "--detach", str(checkout), sha)
+        try:
+            yield checkout
+        finally:
+            run(path, "worktree", "remove", "--force", str(checkout))
+
+
+def commit(path: Path, names: list[str], message: str) -> str:
+    if not names:
+        raise Invalid("No paths to commit")
+    for name in names:
+        relative_path(name, "commit path")
+    run(path, "add", "-A", "--", *names)
+    if run(path, "diff", "--cached", "--quiet", "--", *names, check=False).returncode == 0:
+        return resolve(path, "HEAD")
+    run(path, "commit", "--only", "-m", message, "--", *names)
+    return resolve(path, "HEAD")
+
+
+def merge_candidate(path: Path, destination: str, source: str, message: str) -> str:
+    if ancestor(path, source, destination):
+        return destination
+    result = run(path, "merge-tree", "--write-tree", destination, source, check=False)
+    if result.returncode:
+        raise Blocked(f"Merge cannot be prepared:\n{text(result)}\n{result.stderr.decode(errors='replace')}")
+    tree = text(result).splitlines()[0]
+    return text(run(path, "commit-tree", tree, "-p", destination, "-p", source, "-m", message))
+
+
+def publish(path: Path, branch: str, expected: str, new: str, verify: dict[str, str] | None = None):
+    """Update an integration ref and keep its active checkout in sync."""
+    if new == expected:
+        return
+    active = next((tree.path for tree in worktrees(path) if tree.branch == branch), None)
+    if active and not clean(active):
+        raise Blocked(f"Integration checkout has local changes: {active}")
+    command = ["git", "-C", str(path), "update-ref", "--stdin"]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as process:
+        def reply(line: str):
+            process.stdin.write(line + "\n")
+            process.stdin.flush()
+            if process.stdout.readline().strip() != line + ": ok":
+                raise Blocked(process.stderr.read().strip() or f"Git reference transaction failed: {line}")
+
+        reply("start")
+        for ref, sha in (verify or {}).items():
+            process.stdin.write(f"verify {ref} {sha}\n")
+        process.stdin.write(f"update {branch} {new} {expected}\n")
+        reply("prepare")
+        updated = False
+        try:
+            if active:
+                if head_ref(active) != branch or not clean(active):
+                    raise Blocked(f"Integration checkout changed while preparing publication: {active}")
+                run(active, "read-tree", "-m", "-u", expected, new)
+                updated = True
+            reply("commit")
+        except BaseException:
+            if updated:
+                run(active, "read-tree", "-m", "-u", new, expected)
+            raise
+        finally:
+            process.stdin.close()

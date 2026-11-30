@@ -1,0 +1,166 @@
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import json
+import sys
+import unittest
+
+from dsdd import git, workspace
+from dsdd.cli import main
+from dsdd.storage import Store, yaml_bytes
+
+
+SPEC = """# CORE — Core
+
+## 4. Functional requirements
+
+### CORE-R01 · Return a status
+- **Delta:** new
+- **Statement:** A service responds with "ready".
+
+#### CORE-001 · A caller receives ready
+- **Delta:** new
+- **Type:** Success
+- **Priority:** High
+- **Given** a deployed service
+- **When** a caller reads its status
+- **Then** the response includes ready
+- **Verification:** API: Automated · Device: Manual
+"""
+
+SERVICE = """def status():
+    return "ready"
+"""
+
+JUNIT = """from pathlib import Path
+from service import status
+assert status() == "ready"
+Path("report.xml").write_text('<testsuite><testcase classname="Service" name="test_CORE_001"/></testsuite>')
+"""
+
+SUITES = {"schema": 1, "suites": {"default": {
+    "command": [sys.executable, "run_tests.py"], "junit": ["report.xml"],
+}}}
+
+
+class WorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.docs = self.home / "docs"
+        self.server = self.home / "server"
+        self.client = self.home / "client"
+        self.state = self.home / "state"
+        for path in (self.docs, self.server, self.client):
+            path.mkdir()
+            git.run(path, "init", "--initial-branch=main")
+            git.run(path, "config", "user.name", "Fixture")
+            git.run(path, "config", "user.email", "fixture@example.test")
+        self.manifest = self.input("product.yaml", {
+            "schema": 1, "product": "fixture", "docs": "docs", "actor": "Release owner",
+            "repos": [
+                {"name": name, "path": path, "integration": "main", "stack": "python", "platforms": platforms}
+                for name, path, platforms in [("docs", ".", []), ("server", "../server", ["API"]),
+                                               ("client", "../client", ["Device"])]
+            ],
+        })
+        self.calls = []
+        self.enterContext(patch("dsdd.agents.invoke", self.agent))
+
+    def input(self, filename, data):
+        path = self.home / filename
+        path.write_bytes(data.encode() if isinstance(data, str) else yaml_bytes(data))
+        return path
+
+    def cli(self, *args, exit=0):
+        out = StringIO()
+        err = StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(["--root", str(self.docs), "--state-dir", str(self.state), "--json", *map(str, args)])
+        self.assertEqual(code, exit, out.getvalue() + err.getvalue())
+        return json.loads(out.getvalue())
+
+    def agent(self, store, operation, settings, role, inputs, cwd, **options):
+        self.calls.append((role, str(cwd)))
+        files = []
+        if role == "implement":
+            expected = ({"service.py": SERVICE, "run_tests.py": JUNIT,
+                         "dsdd.yaml": yaml_bytes(SUITES).decode()} if inputs["repo"] == "server"
+                        else {"client.py": "def shows_ready():\n    return True\n"})
+            files = [{"path": name, "content": content} for name, content in expected.items()]
+        return {"status": "complete", "summary": "Fixture result", "files": files, "questions": [], "findings": []}
+
+    def approval(self, repo):
+        return self.cli("integrate", "first", "T01", repo, exit=3)["approval"]
+
+    def test_empty_product_to_delivery_with_external_manual_verification(self):
+        self.cli("setup", "--manifest", self.manifest, "--confirm")
+        self.assertEqual((self.docs / "CLAUDE.md").readlink(), Path("AGENTS.md"))
+        first = git.resolve(self.docs, "HEAD")
+        self.cli("setup", "--manifest", self.manifest, "--confirm")
+        self.assertEqual(git.resolve(self.docs, "HEAD"), first)
+
+        agreement = self.input("agreement.yaml", {
+            "title": "First delivery", "objective": "Give the service an observable ready status",
+            "new_modules": {"CORE": "Core"},
+            "tasks": [{"id": "T01", "title": "Create the runner and status", "repos": ["server", "client"], "cases": ["CORE-001"]}],
+            "points": [
+                {"case": "CORE-001", "id": "api", "mode": "automated", "platform": "API",
+                 "steps": "Request status", "expected": "Returns ready", "participants": ["server"],
+                 "tests": [{"repo": "server", "suite": "default", "classname": "Service", "name": "test_CORE_001"}]},
+                {"case": "CORE-001", "id": "device", "mode": "manual", "platform": "Device",
+                 "steps": "Open the deployed client", "expected": "Shows ready", "participants": ["client"]},
+            ],
+        })
+        delta = self.input("delta_CORE.md", SPEC.replace("## 4. Functional requirements", "## CORE"))
+        self.cli("propose", "first", "--file", agreement, "--delta", delta)
+        self.cli("propose", "first", "--freeze")
+        status = self.cli("status", "--next")
+        self.assertEqual(status["recommended"]["command"], "dsdd plan first T01 server")
+        self.assertEqual(self.cli("show", "CORE-001", "--proposal", "first")["operation"], "new")
+        self.assertEqual(self.calls, [])
+        self.cli("validate")
+
+        worktree = None
+        for repo, names in (("server", ["service.py", "run_tests.py", "dsdd.yaml"]), ("client", ["client.py"])):
+            plan = self.input(f"{repo}-plan.yaml", {
+                "phases": [{"id": "skeleton", "goal": "Establish behavior and a runner", "paths": names}],
+                "evidence": [{"requirement": "CORE-R01", "path": names[0], "line": 1,
+                              "symbol": "status" if repo == "server" else "shows_ready"}],
+            })
+            closed = self.cli("plan", "first", "T01", repo, "--file", plan, "--close")
+            self.assertEqual(closed["state"], "planned")
+            worktree = worktree or closed["worktree"]
+            self.cli("implement", "first", "T01", repo)
+
+        product = workspace.discover(Path(worktree), Store(self.state))
+        self.assertEqual(product.name, "fixture")
+        self.assertNotEqual(self.calls[0][1], self.calls[1][1])
+        approval = self.approval("server")
+        (self.server / "integration-touch").write_text("parallel work")
+        git.commit(self.server, ["integration-touch"], "chore: concurrent integration")
+        self.cli("integrate", "first", "T01", "server", "--approve", approval, exit=3)
+        self.cli("integrate", "first", "T01", "server", "--approve", self.approval("server"))
+        self.cli("integrate", "first", "T01", "client", "--approve", self.approval("client"))
+        self.assertTrue(git.clean(self.server))
+        self.assertEqual((self.server / "integration-touch").read_text(), "parallel work")
+
+        before = git.resolve(self.docs, "HEAD")
+        preview = self.cli("deliver", "initial", "--propose", "first", "--preview")
+        self.assertIsNone(preview["suites"][0]["attempt"])
+        self.assertEqual(git.resolve(self.docs, "HEAD"), before)
+        blocked = self.cli("deliver", "initial", "--propose", "first", exit=3)
+        self.assertEqual(blocked["blockers"], ["CORE-001/device: pending"])
+        self.assertTrue(Path(blocked["issues"]).is_file())
+        manual = self.input("manual.yaml", {"manual": [
+            {"point": "CORE-001/device", "result": "passed", "instance": "External demonstration device"},
+        ]})
+        delivered = self.cli("deliver", "initial", "--propose", "first", "--manual", manual)
+        self.assertEqual(delivered["state"], "delivered")
+        self.assertEqual(delivered["suites"][0]["attempt"], blocked["suites"][0]["attempt"])
+        self.assertTrue((self.docs / "release" / "initial" / "release.yaml").is_file())
+        self.assertIn("service.py:1", (self.docs / "specs" / "CORE.md").read_text())
+        self.assertEqual(self.cli("show", "CORE-001")["module"], "CORE")
+        self.assertEqual(self.cli("resume", delivered["operation"])["commit"], delivered["commit"])
+        self.assertEqual([role for role, _ in self.calls], ["plan-verifier", "implement"] * 2)
