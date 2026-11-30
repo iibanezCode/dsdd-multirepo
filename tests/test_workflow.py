@@ -9,6 +9,7 @@ import unittest
 
 from dsdd import git, workspace
 from dsdd.cli import main
+from dsdd.show import main as show
 from dsdd.storage import Store, yaml_bytes
 
 
@@ -66,7 +67,7 @@ class WorkflowTests(unittest.TestCase):
             ],
         })
         self.calls = []
-        self.enterContext(patch("dsdd.agents.invoke", self.agent))
+        self.handler = self.agent
 
     def input(self, filename, data):
         path = self.home / filename
@@ -74,14 +75,30 @@ class WorkflowTests(unittest.TestCase):
         return path
 
     def cli(self, *args, exit=0):
-        out = StringIO()
-        err = StringIO()
-        with redirect_stdout(out), redirect_stderr(err):
-            code = main(["--root", str(self.docs), "--state-dir", str(self.state), "--json", *map(str, args)])
-        self.assertEqual(code, exit, out.getvalue() + err.getvalue())
-        return json.loads(out.getvalue())
+        command = list(map(str, args))
+        for _ in range(10):
+            out = StringIO()
+            err = StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(["--root", str(self.docs), "--state-dir", str(self.state), "--json", *command])
+            result = json.loads(out.getvalue())
+            if result.get("state") != "waiting-role":
+                self.assertEqual(code, exit, out.getvalue() + err.getvalue())
+                return result
+            request = json.loads(Path(result["request"]["path"]).read_text())
+            response = self.handler(request["role"], request["inputs"], Path(request["worktree"]))
+            output = self.home / "skill-result.json"
+            output.write_text(json.dumps({"request": request["request"], **response}))
+            command = ["resume", result["operation"], "--result", str(output)]
+        self.fail(f"Workflow did not settle: {args}")
 
-    def agent(self, store, operation, settings, role, inputs, cwd, **options):
+    def show(self, *args):
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(show(["--root", str(self.docs), "--json", *args]), 0)
+        return json.loads(output.getvalue())
+
+    def agent(self, role, inputs, cwd):
         self.calls.append((role, str(cwd)))
         files = []
         if role == "implement":
@@ -117,8 +134,8 @@ class WorkflowTests(unittest.TestCase):
         self.cli("propose", "first", "--file", agreement, "--delta", delta)
         self.cli("propose", "first", "--freeze")
         status = self.cli("status", "--next")
-        self.assertEqual(status["recommended"]["command"], "dsdd plan first T01 server")
-        self.assertEqual(self.cli("show", "CORE-001", "--proposal", "first")["operation"], "new")
+        self.assertEqual(status["recommended"]["command"], "workflow.py plan first T01 server")
+        self.assertEqual(self.show("CORE-001", "--proposal", "first")[0]["change"], "new")
         self.assertEqual(self.calls, [])
         self.cli("validate")
 
@@ -161,7 +178,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(delivered["suites"][0]["attempt"], blocked["suites"][0]["attempt"])
         self.assertTrue((self.docs / "release" / "initial" / "release.yaml").is_file())
         self.assertIn("service.py:1", (self.docs / "specs" / "CORE.md").read_text())
-        self.assertEqual(self.cli("show", "CORE-001")["module"], "CORE")
+        self.assertEqual(self.show("CORE-001")[0]["module"], "CORE")
         self.assertEqual(self.cli("resume", delivered["operation"])["commit"], delivered["commit"])
         self.assertEqual([role for role, _ in self.calls], ["plan-verifier", "implement"] * 2)
 
@@ -241,8 +258,8 @@ ET.ElementTree(root).write("report.xml")
         git.commit(self.server, ["run_tests.py"], "test: add runner")
         self.cli("setup", "--manifest", self.manifest, "--confirm", "--suite", f"server={suite_file}")
 
-        def agent(store, operation, settings, role, inputs, cwd, **options):
-            result = self.agent(store, operation, settings, role, inputs, cwd, **options)
+        def agent(role, inputs, cwd):
+            result = self.agent(role, inputs, cwd)
             if role == "implement":
                 ref = inputs["proposal"]
                 result["files"] = [{"path": f"case_{ref}.py", "content": "works = True\n"}]
@@ -267,7 +284,7 @@ ET.ElementTree(root).write("report.xml")
                 "evidence": [{"requirement": f"{module}-R01", "path": f"case_{ref}.py", "line": 1}],
             })
             self.cli("plan", ref, "T01", "server", "--file", plan, "--close")
-            with patch("dsdd.agents.invoke", agent):
+            with patch.object(self, "handler", agent):
                 self.cli("implement", ref, "T01", "server")
         for ref in ("alpha", "beta"):
             request = self.cli("integrate", ref, "T01", "server", exit=3)

@@ -5,13 +5,13 @@ import argparse
 import json
 import sys
 
-from . import deliver, onboarding, proposals, queries, specs, tasks, workspace
+from . import agents, deliver, onboarding, proposals, queries, specs, tasks, workspace
 from .errors import Blocked, DSDDError, Invalid
 from .storage import Store, sequence, yaml_data
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="dsdd", description=__doc__)
+    parser = argparse.ArgumentParser(prog="workflow.py", description=__doc__)
     parser.add_argument("--root", type=Path, help="directory containing product.yaml")
     parser.add_argument("--state-dir", type=Path, help="local operation state directory")
     parser.add_argument("--json", action="store_true", help="structured output")
@@ -20,6 +20,7 @@ def _parser():
     setup = commands.add_parser("setup", help="audit or register a product")
     setup.add_argument("--manifest", type=Path)
     setup.add_argument("--confirm", action="store_true")
+    setup.add_argument("--migrate-manifest", action="store_true", help="replace a committed bootstrap manifest")
     setup.add_argument("--replace-claude", action="store_true", help="approve consolidating existing Claude instructions")
     setup.add_argument("--suite", action="append", default=[], metavar="REPO=FILE")
     setup.add_argument("--run-suites", action="store_true")
@@ -32,7 +33,6 @@ def _parser():
     catalog.add_argument("--map", type=Path, help="confirmed entry point references for the selected module")
     catalog.add_argument("--reference", type=Path, action="append", default=[], help="relevant reference excerpt")
     catalog.add_argument("--close", action="store_true")
-    catalog.add_argument("--provider", choices=("codex", "claude"))
 
     for name in ("propose", "review"):
         command = commands.add_parser(name, help="draft and freeze a proposal" if name == "propose" else "revise a frozen proposal")
@@ -42,15 +42,12 @@ def _parser():
         command.add_argument("--objective")
         command.add_argument("--freeze", action="store_true")
         command.add_argument("--reason")
-        command.add_argument("--provider", choices=("codex", "claude"))
 
     for name in ("plan", "implement", "finding", "integrate"):
         command = commands.add_parser(name)
         command.add_argument("proposal")
         command.add_argument("task")
         command.add_argument("repo")
-        if name in {"plan", "implement"}:
-            command.add_argument("--provider", choices=("codex", "claude"))
         if name == "plan":
             command.add_argument("--file", type=Path)
             command.add_argument("--close", action="store_true")
@@ -76,21 +73,18 @@ def _parser():
     release.add_argument("--exceptions", type=Path)
     release.add_argument("--reversals", type=Path)
 
-    for name in ("status", "validate", "show"):
+    for name in ("status", "validate"):
         query = commands.add_parser(name)
         query.add_argument("--proposal")
         query.add_argument("--task")
         query.add_argument("--repo")
         if name == "status":
             query.add_argument("--next", action="store_true")
-        if name == "show":
-            query.add_argument("id", nargs="?")
-            query.add_argument("--literal", action="store_true")
-            query.add_argument("--base", action="store_true")
 
     resume = commands.add_parser("resume")
     resume.add_argument("operation")
     resume.add_argument("--answer")
+    resume.add_argument("--result", type=Path)
     resume.add_argument("--retry", action="store_true")
     return parser
 
@@ -134,7 +128,7 @@ def _list(path, key):
 
 
 def _read_only(args):
-    return (args.command in {"show", "status", "validate"}
+    return (args.command in {"status", "validate"}
             or args.command == "setup" and not args.manifest
             or args.command == "specs" and not args.module
             or args.command == "integrate" and not args.approve
@@ -152,24 +146,25 @@ def _dispatch(args, product, cwd, store, operation):
             return onboarding.audit(location)
         return onboarding.setup(location, path(args.manifest), store, args.confirm,
                                 suite_files={repo: path(value) for repo, value in _pairs(args.suite).items()},
-                                replace_instructions=args.replace_claude, run_suites=args.run_suites)
+                                replace_instructions=args.replace_claude, run_suites=args.run_suites,
+                                migrate_manifest=args.migrate_manifest)
     if command == "specs":
         return specs.run(product, store, operation, args.module, source=path(args.file), name=args.name,
-                         points_file=path(args.points), close=args.close, provider=args.provider,
+                         points_file=path(args.points), close=args.close,
                          map_file=path(args.map), references=[path(value) for value in args.reference])
     if command in {"propose", "review"}:
         return proposals.compose(product, store, operation, args.proposal, file=path(args.file),
                                  paths=[path(value) for value in args.delta], objective=args.objective,
                                  freeze=args.freeze, review=command == "review",
-                                 reason=args.reason, provider=args.provider)
+                                 reason=args.reason)
     if command in {"plan", "implement", "finding"}:
         with store.lock(f"{product.key}/task/{args.proposal}/{args.task}/{args.repo}", wait=False):
             if command == "plan":
                 return tasks.plan(product, store, operation, args.proposal, args.task, args.repo,
-                                  file=path(args.file), close=args.close, provider=args.provider)
+                                  file=path(args.file), close=args.close)
             if command == "implement":
                 return tasks.implement(product, store, operation, args.proposal, args.task, args.repo,
-                                       provider=args.provider, retry=args.retry, selected_phase=args.phase)
+                                       retry=args.retry, selected_phase=args.phase)
             return tasks.finding(product, store, args.proposal, args.task, args.repo, summary=args.summary,
                                  evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()),
                                  phase=args.phase)
@@ -184,9 +179,6 @@ def _dispatch(args, product, cwd, store, operation):
         return queries.status(product, store, args.proposal, args.task, args.repo, next_only=args.next)
     if command == "validate":
         return queries.validate(product, store, args.proposal, args.task, args.repo)
-    if command == "show":
-        return queries.show(product, args.id, args.proposal, args.task, args.repo,
-                            literal=args.literal, base=args.base)
     raise Invalid(f"Unknown operation: {command}")
 
 
@@ -205,6 +197,10 @@ def _run(parser, args, argv, store):
             record = store.operation(record["id"])
             if record["state"] == "complete":
                 return {**record["result"], "operation": record["id"]}
+            if args.result is not None:
+                if args.answer is not None:
+                    raise Invalid("Submit a skill result or an answer separately")
+                agents.submit(store, record, args.result.resolve())
             if args.answer is not None:
                 pending = record.get("pending")
                 if not pending or not args.answer.strip():
@@ -236,6 +232,10 @@ def _operation(args, product, cwd, store, record):
         record.update(state="interrupted", blocker="Operation interrupted")
         store.save_operation(record)
         return {"state": "blocked", "error": "Operation interrupted", "operation": record["id"]}
+    except agents.ReviewRequired as error:
+        record.update(state="waiting-role", blocker=str(error))
+        store.save_operation(record)
+        return {"state": "waiting-role", "operation": record["id"], "request": error.request}
     except (DSDDError, OSError, UnicodeError) as error:
         record.update(state="blocked", blocker=str(error))
         store.save_operation(record)
@@ -258,7 +258,7 @@ def _print(result, command, structured):
     if result.get("error"):
         print(result["error"], file=sys.stderr)
         if result.get("operation"):
-            print(f"Resume with dsdd resume {result['operation']}", file=sys.stderr)
+            print(f"Resume with workflow.py resume {result['operation']}", file=sys.stderr)
         return
     if "recommended" in result and "tasks" in result:
         print(f"Product: {result['product']}")
@@ -285,7 +285,7 @@ def _print(result, command, structured):
         if result.get("issues"):
             print(f"Issues: {result['issues']}")
         if result.get("operation") and result["state"] == "blocked":
-            print(f"Resume with dsdd resume {result['operation']}")
+            print(f"Resume with workflow.py resume {result['operation']}")
     elif "text" in result:
         print(result["text"], end="" if result["text"].endswith("\n") else "\n")
         for item in result.get("diagnostics", []):
@@ -306,7 +306,7 @@ def main(argv=None):
     _print(result, args.command, args.json)
     if "exit_code" in result:
         return result["exit_code"]
-    if result.get("state") in {"blocked", "approval-required"}:
+    if result.get("state") in {"blocked", "approval-required", "waiting-role"}:
         return 3
     return 0 if result.get("valid", True) else 2
 

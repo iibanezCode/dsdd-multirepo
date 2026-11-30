@@ -32,7 +32,7 @@ Path("second.xml").write_text(
 """)
         sha = git.commit(self.repo, ["verify.py"], "test: create controlled reports")
         repo = Repo("executor", self.repo, "refs/heads/main", "python", ("API",))
-        self.product = Product(self.repo, "fixture", repo, {repo.name: repo}, "Fixture", {})
+        self.product = Product(self.repo, "fixture", repo, {repo.name: repo}, "Fixture")
         self.candidates = {repo.name: sha}
         self.store = Store(self.home / "state")
         self.suite = Suite(repo.name, "default", (sys.executable, "verify.py", str(self.flag)),

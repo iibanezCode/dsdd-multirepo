@@ -21,7 +21,7 @@ class VerificationTests(unittest.TestCase):
             git.run(path, "config", "user.email", "fixture@example.test")
             git.run(path, "commit", "--allow-empty", "-m", "chore: base")
             repos[name] = Repo(name, path, "refs/heads/main", "python", ("API",))
-        self.product = Product(repos["docs"].path, "fixture", repos["docs"], repos, "Fixture", {})
+        self.product = Product(repos["docs"].path, "fixture", repos["docs"], repos, "Fixture")
 
     def test_contract_copy_tracks_revision_and_hash(self):
         docs = self.product.root

@@ -31,9 +31,9 @@ accepted. Only the JUnit checks currently run in this repository.
 | Upstream component | DSDD decision and destination | Characterization or acceptance check |
 | --- | --- | --- |
 | `qlib.py` | Extract pure catalog grammar, field patching, Git reads, and JUnit result interpretation into `specs/`, `git.py`, and `testing/junit.py`. Use a catalog-wide ID index and explicit sources for reads. Replace worktree discovery, old ref selection, client fields, and legacy run loading. | The JUnit port keeps test identity and passed, failed, and skipped results. [Implemented tests](../tests/test_junit.py) cover missing, malformed, empty, and populated reports. Catalog and Git ports still require pinned-read and moved-ID checks. |
-| `validate.py` | Adapt grammar, ID, link, and contract diagnostics. Expose operation preconditions in `validation.py` for CLI reads, adapters, and transitions. | A draft defect appears in `validate` and blocks its transition. A valid scoped hook result is reused until an input changes. |
+| `validate.py` | Adapt grammar, ID, link, and contract diagnostics. Expose operation preconditions in `validation.py` for skill queries and transitions. | A draft defect appears in `validate` and blocks its transition. An unchanged scoped review is reused until an input changes. |
 | `doctor.py` | Move infrastructure detection into `setup`. Use configured branches, repo instructions, and declared suites. Keep useful stack detection as hints. | Identify an empty repo and an existing runner. Treat a full run with failing tests as usable infrastructure. |
-| `show.py` | Port selective lookup to the CLI using the catalog index and shared delta effects. | Show an item after it moves, a withdrawal, and the diagnostics of an incomplete draft. |
+| `show.py` | Use the catalog index and shared delta effects in the selective `show.py` helper. | Show an item after it moves, a withdrawal, and the diagnostics of an incomplete draft. |
 | `map.py` | Adapt individual extractors and reference checks in `specs/inventory.py`. Treat extractor matches as evidence to assess. Reuse extraction when closing a delivery at fixed candidates. | Read a pinned commit with a conflicting worktree. Verify a relation from evidence and keep ambiguous matches pending. |
 | `sync_contracts.py` | Port pinned reads and copy comparison into the shared contract operations used by synchronization and validation. | Verify an applicable contract subset and reject an edited copy with a hash mismatch. |
 | `findings.py` | Adapt versioned queries and recording in `findings.py` and proposal review. | Collect the same finding from task and integration refs once. Keep its origin and history after a review. |
@@ -52,20 +52,20 @@ accepted. Only the JUnit checks currently run in this repository.
 
 | Upstream component | DSDD decision and destination | Characterization or acceptance check |
 | --- | --- | --- |
-| `skills/setup`, `doctor.py`, `reference/claude-md-template.md` | Replace setup orchestration with the CLI. Keep repo-specific instruction and runner guidance where applicable. Use `AGENTS.md` and a relative `CLAUDE.md` symlink. | Install instructions idempotently and diagnose the same suite format used by delivery. |
+| `skills/setup`, `doctor.py`, `reference/claude-md-template.md` | Use the setup skill to confirm product choices and its script to apply them. Keep repo-specific instruction and runner guidance where applicable. Use `AGENTS.md` and a relative `CLAUDE.md` symlink. | Install instructions idempotently and diagnose the same suite format used by delivery. |
 | `skills/specs`, `agents/repo-analyst.md`, `agents/spec-drafter.md`, `agents/spec-verifier.md`, `reference/modules.md` | Adapt inventory, partial-catalog drafting, and independent semantic verification. Draft from persisted scoped findings. Retire migration and out-of-process catalog rewrites. | Allow independent verification to expand the search. Revalidate only a corrected element and its dependents. |
 | `skills/propose`, `skills/propose-review` | Adapt the shared agreement, freeze, compatibility check, and decisions on findings. | Allow two compatible changes in one module, then block withdrawal of a requirement whose case is being changed. |
-| `skills/plan`, `agents/plan-verifier.md` | Adapt local planning and independent verification. Move implementation and integration orchestration into the CLI. Keep checks for persisted data and versioned dependencies. | Verify compatibility with pre-existing data. Scope a stale plan check to its changed phases and dependencies. |
-| `skills/deliver` | Move automated execution, manual recording, and closure into the CLI. Keep the case-specific manual steps and expected results, and replace the old sequence, force flag, HTML, and PR workflow. | Deliver a change from pinned commits with no agents and publish the catalog, map, and release together. |
+| `skills/plan`, `agents/plan-verifier.md` | Adapt local planning and independent verification. Use the skills for implementation and for SHA-bound integration approvals. Keep checks for persisted data and versioned dependencies. | Verify compatibility with pre-existing data. Scope a stale plan check to its changed phases and dependencies. |
+| `skills/deliver` | Use the delivery skill with scripts for test execution, manual results, and closure. Keep the case-specific manual steps and expected results, and replace the old sequence, force flag, HTML, and PR workflow. | Deliver a change from pinned commits with no agents and publish the catalog, map, and release together. |
 | `agents/suite-runner.md`, `agents/spec-migration-reviewer.md` | Retire both orchestration roles. Use the deterministic suite runner, one catalog format, and provider-independent briefs for retained semantic roles. | Run a clean release with zero model calls. |
 | `reference/stacks/` | Use individual stack notes for detection, test commands, and JUnit conversion when supported by a fixture. | Verify JUnit output from individual repositories and match the producer and consumer results against the same frozen contract. |
 | `reference/data-model.md`, `reference/process.md`, `reference/output.md`, `reference/language.md` | Use the historical rules to identify retained behavior. Document only the DSDD format and workflow in the new repo. Keep English fixed. | New fixtures and terminal output use the same schema and grammar. |
-| `.claude-plugin/plugin.json`, `commands/quality-status.md`, `templates/` | Retire registration, slash-command routing, and HTML templates. Use the standalone CLI and its structured output. | Install and run without the provider plugin or any template files. |
+| `.claude-plugin/plugin.json`, `commands/quality-status.md`, `templates/` | Retire registration, slash-command routing, and HTML templates. Use shared project skills and their helpers. | Discover the same skills from the supported agents. |
 
 ## Next implementation dependency
 
 Implement Git roots, local refs, and pinned reads before product discovery. That
 provides the source boundary for configuration, the catalog parser, and the
-first read-only CLI commands. Keep JUnit interpretation independent of suite
+read-only helpers. Keep JUnit interpretation independent of suite
 execution and point eligibility so setup, implementation, and delivery can
 share it.

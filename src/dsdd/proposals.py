@@ -232,7 +232,7 @@ def _allocate(product: Product, base: str, data: dict, deltas: dict[str, bytes])
 
 
 def compose(product: Product, store: Store, operation: dict, ref: str, *, file: Path | None, paths: list[Path],
-            objective: str | None, freeze: bool, review: bool, reason: str | None, provider: str | None):
+            objective: str | None, freeze: bool, review: bool, reason: str | None):
     folder = location(ref)
     parent = product.docs.head()
     old_state = read_mapping(product.root, parent, f"{folder}/propose.yaml")
@@ -249,14 +249,13 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
         data = yaml_data(file.read_bytes(), str(file))
     elif objective:
         role = "propose-review" if review else "propose"
-        with git.isolated(product.root, parent, store.path / "worktrees") as pinned:
-            response = agents.completed(agents.invoke(
-                store, operation, agents.settings(product.providers, provider, role), role,
-                {"proposal": ref, "objective": objective, "docs_commit": parent,
-                 "template": {"title": "", "objective": objective, "tasks": [], "points": [], "contracts": {}},
-                 "findings": findings(product, original) if original else {},
-                 "catalog_modules": sorted(Catalog.read(product.root, parent).documents)}, pinned
-            ), operation, role)
+        response = agents.completed(agents.invoke(
+            store, operation, role,
+            {"proposal": ref, "objective": objective, "docs_commit": parent,
+             "template": {"title": "", "objective": objective, "tasks": [], "points": [], "contracts": {}},
+             "findings": findings(product, original) if original else {},
+             "catalog_modules": sorted(Catalog.read(product.root, parent).documents)}, product.root
+        ), operation, role)
         data = None
         for result in response["files"]:
             path = result["path"]
@@ -283,7 +282,7 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
     if not (freeze or review):
         store.write(f"drafts/{product.key}/{ref}.json", {"agreement": data,
                     "deltas": {name: raw.decode() for name, raw in deltas.items()}})
-        return {"proposal": ref, "state": "draft", "next": f"dsdd propose {ref} --freeze"}
+        return {"proposal": ref, "state": "draft", "next": f"workflow.py propose {ref} --freeze"}
 
     base = parent
     data, deltas = _allocate(product, base, data, deltas)

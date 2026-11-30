@@ -1,23 +1,26 @@
-# Local workflow
+# Workflow helpers
 
-The `dsdd` executable accepts `--root`, `--state-dir`, and `--json` on any
+The workflow helper accepts `--root`, `--state-dir`, and `--json` on any
 operation. The root is the checkout containing `product.yaml`. Setup remembers
 it so commands can discover the product from one of its worktrees. If several
 products match, select one with `--root`. The default state directory is
 `~/.local/state/dsdd`, overridable by `DSDD_STATE_DIR`.
 
-The CLI uses exit codes 0 for success, 2 for invalid data, 3 for a blocked
+The helper uses exit codes 0 for success, 2 for invalid data, 3 for a blocked
 transition or outstanding approval, and 4 for execution errors. A blocked
-mutation includes an operation ID and `dsdd resume ID` can pick it up from
-another terminal. `dsdd resume ID --answer TEXT` supplies the pending answer.
+mutation includes an operation ID and `workflow.py resume ID` can pick it up from
+another terminal. `workflow.py resume ID --answer TEXT` supplies the pending answer.
+A role request includes an operation ID and a path to the scoped input.
+The current agent satisfies it via the [skill exchange](../reference/roles.md).
+Submit its result using `workflow.py resume OPERATION --result RESULT_JSON`.
 To repeat an implementation or delivery suite attempt, use `--retry` on the
 command or its continuation.
 
 ## Product and suites
 
-Run `dsdd --root ./docs setup` to see the detected roots and suggested decision
+Run `workflow.py --root ./docs setup` to see the detected roots and suggested decision
 identity. Prepare a manifest and pass it with
-`dsdd --root ./docs setup --manifest product-draft.yaml --confirm`. The explicit
+`workflow.py --root ./docs setup --manifest product-draft.yaml --confirm`. The explicit
 confirmation approves the manifest, branch selection, and decision identity.
 
 ```yaml
@@ -25,8 +28,6 @@ schema: 1
 product: example
 docs: docs
 actor: Example owner
-providers:
-  default: codex
 repos:
   - name: docs
     path: .
@@ -69,21 +70,21 @@ A completed attempt requires all declared JUnit files to parse.
 
 ## Catalog and work
 
-- `dsdd specs` inventories pinned repositories. To draft or close an existing
-  module, run `dsdd specs CORE --file CORE.md --points core-points.yaml --close`.
-  Closing uses a fresh verifier session.
-- `dsdd propose ready --file agreement.yaml --delta delta_CORE.md` saves a
-  draft. Run `dsdd propose ready --freeze` to publish the reviewed agreement.
-  Use `dsdd propose review ready --reason REASON --file agreement.yaml` to
+- `workflow.py specs` inventories pinned repositories. To draft or close an existing
+  module, run `workflow.py specs CORE --file CORE.md --points core-points.yaml --close`.
+  The helper supplies a scoped request for an independent review session.
+- `workflow.py propose ready --file agreement.yaml --delta delta_CORE.md` saves a
+  draft. Run `workflow.py propose ready --freeze` to publish the reviewed agreement.
+  Use `workflow.py propose review ready --reason REASON --file agreement.yaml` to
   amend a frozen revision.
-- `dsdd plan ready T01 server --file plan.yaml --close` creates a task
-  worktree and verifies its plan. Use `dsdd implement ready T01 server` to open
-  a separate implementation session and check its local points.
-- `dsdd finding ready T01 server --summary TEXT --evidence TEXT --blocking`
+- `workflow.py plan ready T01 server --file plan.yaml --close` creates a task
+  worktree and verifies its plan. Use `workflow.py implement ready T01 server` to obtain
+  the task worktree and scope. Complete the edits from the skill and submit the result to check its local points.
+- `workflow.py finding ready T01 server --summary TEXT --evidence TEXT --blocking`
   records a scoped finding. Resolve its disposition through proposal review.
-- `dsdd integrate ready T01 server` displays both commits and an approval
+- `workflow.py integrate ready T01 server` displays both commits and an approval
   token. Pass that exact token back with `--approve TOKEN` to integrate.
-- `dsdd deliver first --propose ready --preview --json` reads candidates and
+- `workflow.py deliver first --propose ready --preview --json` reads candidates and
   the matrix without running tests. Remove `--preview` to collect evidence and
   publish when the required points pass.
 
@@ -144,7 +145,7 @@ terminal. The following fields are the primary interface for integrations.
 | --- | --- |
 | `status` | `product`, optional `proposal`, `task`, and `repo` scope, `modules`, `tasks`, `operations`, `actions`, `recommended`, and `findings`. An action has `id`, `command`, and `reason`. |
 | `validate` | `product`, `valid`, `diagnostics`, and `actions`. A diagnostic has `code`, `message`, `scope`, and `severity`. |
-| `show` | The requested ID, module, proposal, or local plan. A proposal item includes `revision`, `operation`, `before`, and `after`. Removed items have an empty `after`. |
+| `show.py` | The requested ID, module, proposal, or local plan. A proposal item includes `revision`, `change`, and the resulting `text`. Removed items have empty text. |
 | `integrate` | `state`, `repo`, `proposal`, `task`, `destination`, `source_sha`, `destination_sha`, `approval`, and `files`. A successful integration also includes `commit` and `approved_by`. |
 | `deliver` | `release`, `state`, `proposals`, `candidates`, `matrix`, `blockers`, `untraced`, and `suites`. The matrix lists each point's mode, platform, result, inclusion reason, attempts, and any recorded manual result or accepted exception. |
 | Blocked mutation | `state`, `operation`, and either `error` or `blockers`. An agent question also includes `pending`. |

@@ -14,7 +14,7 @@ from .workspace import Product
 
 
 def action(command: str, *args: str, reason: str) -> dict:
-    tokens = ["dsdd", *command.split(), *args]
+    tokens = ["workflow.py", *command.split(), *args]
     return {"id": "/".join([command.replace(" ", "-"), *args]), "command": shlex.join(tokens), "reason": reason}
 
 
@@ -102,48 +102,3 @@ def validate(product: Product, store: Store, selected: str | None, task_id: str 
             diagnostics.append({"code": "task-blocked", "message": blocker["message"],
                                 "scope": f"{row['proposal']}/{row['task']}/{row['repo']}", "severity": "error"})
     return {"product": product.name, "valid": not diagnostics, "diagnostics": diagnostics, "actions": result["actions"]}
-
-
-def show(product: Product, identifier: str | None, proposal: str | None,
-         task: str | None, repo: str | None, *, literal=False, base=False):
-    if repo and task and proposal:
-        frozen, repository, definition = tasks.task_context(product, proposal, task, repo)
-        branch = proposals.task_ref(proposal, task)
-        sha = git.resolve(repository.path, branch, required=False) or repository.head()
-        return {"proposal": proposal, "task": definition, "repo": repo, "commit": sha,
-                "plan": tasks.state_at(frozen, repository, task, sha)}
-    if proposal:
-        frozen = proposals.frozen(product, proposal)
-        if literal:
-            return {"proposal": proposal, "revision": frozen.revision,
-                    "delta": {path: text.decode() for path, text in frozen.deltas.items()}}
-        catalog = Catalog.read(product.root, frozen.base)
-        if not base:
-            changes = frozen.changes
-            if identifier:
-                if identifier not in changes and identifier not in catalog.items:
-                    raise Invalid(f"Unknown ID {identifier}")
-                change = changes.get(identifier)
-                item = catalog.items.get(identifier)
-                return {"id": identifier, "revision": frozen.revision,
-                        "operation": change.operation if change else "unchanged",
-                        "before": change.before.render() if change and change.before else item.render() if item and not change else None,
-                        "after": change.after.render() if change and change.after else item.render() if item and not change else None}
-            return {"proposal": proposal, "revision": frozen.revision, "base": frozen.base,
-                    "changes": {key: effect.operation for key, effect in changes.items()}}
-    else:
-        catalog = Catalog.read(product.root)
-    if not identifier:
-        return {"product": product.name, "modules": list(catalog.documents), "ids": sorted(catalog.items),
-                "diagnostics": [asdict(item) for item in catalog.diagnostics]}
-    item = catalog.items.get(identifier)
-    if item is None:
-        if identifier in catalog.documents:
-            return {"module": identifier, "items": [key for key, entry in catalog.items.items() if entry.module == identifier],
-                    "text": catalog.documents[identifier].text,
-                    "diagnostics": [asdict(d) for d in catalog.documents[identifier].diagnostics]}
-        if identifier in catalog.retired:
-            return {"id": identifier, "state": "retired"}
-        raise Invalid(f"Unknown ID {identifier}")
-    return {"id": identifier, "module": item.module, "line": item.line, "text": item.render(),
-            "diagnostics": [asdict(d) for d in catalog.diagnostics if identifier in d.message]}

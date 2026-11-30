@@ -27,7 +27,6 @@ class Product:
     docs: Repo
     repos: dict[str, Repo]
     actor: str
-    providers: dict
 
     def resolve_repo(self, name: str) -> Repo:
         if name not in self.repos:
@@ -78,10 +77,7 @@ def load(root: Path, data: dict | None = None) -> Product:
     docs = repos.get(raw.get("docs"))
     if docs is None or docs.path != root:
         raise Invalid(f"{manifest}: docs must name the checkout containing the manifest")
-    providers = raw.get("providers", {})
-    if not isinstance(providers, dict):
-        raise Invalid("Providers must be a mapping")
-    return Product(root, name, docs, repos, actor, providers)
+    return Product(root, name, docs, repos, actor)
 
 
 def remember(store: Store, product: Product) -> None:

@@ -135,7 +135,7 @@ def _write_record(cwd: Path, target: str, data: dict, message: str):
 
 
 def plan(product: Product, store: Store, operation: dict, ref: str, task: str, repo: str, *,
-         file: Path | None, close: bool, provider: str | None):
+         file: Path | None, close: bool):
     proposal, repository, definition = task_context(product, ref, task, repo)
     pending = blockers(product, proposal, definition, repository)
     if pending:
@@ -163,10 +163,8 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
         data = old.copy()
     else:
         role = "plan-drafter"
-        with git.isolated(repository.path, base, store.path / "worktrees") as pinned:
-            result = agents.completed(agents.invoke(store, operation,
-                                     agents.settings(product.providers, provider, role),
-                                     role, snapshot, pinned), operation, role)
+        result = agents.completed(agents.invoke(store, operation, role,
+                                                snapshot, repository.path), operation, role)
         files = result["files"]
         if len(files) != 1 or files[0]["path"] != filename:
             raise Blocked(f"Planner must return {filename}")
@@ -193,9 +191,9 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
             if not unaffected:
                 verified.append(phase_id)
         if verified:
-            with git.isolated(repository.path, base, store.path / "worktrees") as pinned:
-                result = agents.invoke(store, operation, agents.settings(product.providers, provider, role),
-                                       role, {**snapshot, "plan": data, "verify_phases": verified}, pinned)
+            result = agents.invoke(store, operation, role,
+                                   {**snapshot, "verify_phases": verified}, repository.path,
+                                   artifacts={"plan.yaml": yaml_bytes(data).decode()})
             agents.completed(result, operation, role)
         data["completed_phases"] = complete
         data["state"] = "implementing" if complete else "planned"
@@ -205,7 +203,7 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
 
 
 def implement(product: Product, store: Store, operation: dict, ref: str, task: str, repo: str,
-              *, provider: str | None, retry: bool, selected_phase: str | None = None):
+              *, retry: bool, selected_phase: str | None = None):
     proposal, repository, definition = task_context(product, ref, task, repo)
     pending = blockers(product, proposal, definition, repository)
     if pending:
@@ -269,16 +267,20 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         previous_sync = operation["steps"].get("contracts", {})
         owned = set(previous_sync.get("paths", [])) if previous_sync.get("base") == current else set()
         dirty = scope.changed(cwd) - owned
-        if dirty:
+        previous_request = operation["steps"].get("code-request")
+        if dirty and previous_request != {"base": current, "paths": allowed}:
             raise Blocked(f"Review local changes in the task checkout before starting: {cwd}")
+        unauthorized = set(dirty) - {name for name in dirty if scope.includes(name, allowed)}
+        if unauthorized:
+            raise Blocked(f"Task checkout has changes outside the requested scope: {', '.join(sorted(unauthorized))}")
         contract_paths = contracts.synchronize(product, cwd, scoped_contracts)
         operation["steps"]["contracts"] = {"base": current, "paths": contract_paths}
         store.save_operation(operation)
         with_contracts = sorted(set(allowed) | set(contract_paths))
         input_keys["paths"] = with_contracts
         role = "implement"
-        result = agents.invoke(store, operation, agents.settings(product.providers, provider, role),
-                               role, input_keys, cwd, retry=retry)
+        operation["steps"]["code-request"] = {"base": current, "paths": allowed}
+        result = agents.invoke(store, operation, role, input_keys, cwd)
         agents.completed(result, operation, role)
         if git.resolve(cwd, "HEAD") != current or git.head_ref(cwd) != proposals.task_ref(ref, task):
             raise Blocked("Implementation agent moved the task checkout or its branch")

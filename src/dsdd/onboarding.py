@@ -36,7 +36,8 @@ def _stack(path: Path) -> str:
 
 
 def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
-          *, suite_files: dict[str, Path], replace_instructions: bool = False, run_suites=False) -> dict:
+          *, suite_files: dict[str, Path], replace_instructions: bool = False, run_suites=False,
+          migrate_manifest: bool = False) -> dict:
     if not confirmed:
         raise Blocked("Confirm the manifest, local integration branches, and decision identity with --confirm")
     root = git.root(location)
@@ -51,10 +52,17 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
         suites.from_bytes(content, repo)
     manifest = root / "product.yaml"
     staged = yaml_bytes(data)
-    if manifest.exists() and manifest.read_bytes() != staged:
-        current = yaml_data(manifest.read_bytes(), str(manifest))
+    existing = manifest.read_bytes() if manifest.exists() else None
+    replace_manifest = False
+    if existing is not None and existing != staged:
+        current = yaml_data(existing, str(manifest))
         if current != data:
-            raise Blocked("A different product manifest already exists here")
+            legacy = current.get("product") == product.name and ("profile" in current or "spec_format" in current)
+            if not (legacy and migrate_manifest):
+                raise Blocked("A different product manifest already exists here")
+            if git.blob(root, git.resolve(root, "HEAD"), "product.yaml") != existing:
+                raise Blocked("Commit the current product manifest before migrating it")
+            replace_manifest = True
     paths = []
     for entry in data["repos"]:
         path = Path(string(entry.get("path"), "repo path"))
@@ -99,7 +107,9 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
         configured.append((entry, path, branch, sha, head))
 
     with store.lock(f"{root}/setup"):
-        if not manifest.exists():
+        if (manifest.read_bytes() if manifest.exists() else None) != existing:
+            raise Blocked("The product manifest changed during setup")
+        if existing is None or replace_manifest:
             manifest.write_bytes(staged)
         warnings = []
         for entry, path, branch, sha, head in configured:
