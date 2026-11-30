@@ -54,12 +54,14 @@ def _parser():
             command.add_argument("--close", action="store_true")
         if name == "implement":
             command.add_argument("--retry", action="store_true")
+            command.add_argument("--phase")
         if name == "integrate":
             command.add_argument("--approve")
         if name == "finding":
             command.add_argument("--summary", required=True)
             command.add_argument("--evidence", required=True)
             command.add_argument("--blocking", action="store_true")
+            command.add_argument("--phase")
             command.add_argument("--affected", action="append", default=[], metavar="TASK=REPO")
 
     release = commands.add_parser("deliver")
@@ -164,9 +166,10 @@ def _dispatch(args, product, cwd, store, operation):
                                   file=path(args.file), close=args.close, provider=args.provider)
             if command == "implement":
                 return tasks.implement(product, store, operation, args.proposal, args.task, args.repo,
-                                       provider=args.provider, retry=args.retry)
+                                       provider=args.provider, retry=args.retry, selected_phase=args.phase)
             return tasks.finding(product, store, args.proposal, args.task, args.repo, summary=args.summary,
-                                 evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()))
+                                 evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()),
+                                 phase=args.phase)
     if command == "integrate":
         return tasks.integrate(product, store, args.proposal, args.task, args.repo, args.approve)
     if command == "deliver":
@@ -193,6 +196,8 @@ def _run(parser, args, argv, store):
         resumed = parser.parse_args(record["args"])
         cwd = Path(record["cwd"])
         product = workspace.load(Path(record["product"])) if record["product"] and resumed.command != "setup" else None
+        if product:
+            workspace.require_external_state(product, store)
         with store.lock(f"operation/{record['id']}", wait=False):
             record = store.operation(record["id"])
             if record["state"] == "complete":
@@ -209,6 +214,8 @@ def _run(parser, args, argv, store):
                 resumed.retry = True
             return _operation(resumed, product, cwd, store, record)
     product = None if args.command == "setup" else workspace.discover(cwd, store, explicit=args.root)
+    if product:
+        workspace.require_external_state(product, store)
     if _read_only(args):
         return _dispatch(args, product, cwd, store, None)
     root = product.root if product else (cwd / args.root).resolve() if args.root else cwd

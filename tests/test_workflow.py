@@ -164,3 +164,115 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.cli("show", "CORE-001")["module"], "CORE")
         self.assertEqual(self.cli("resume", delivered["operation"])["commit"], delivered["commit"])
         self.assertEqual([role for role, _ in self.calls], ["plan-verifier", "implement"] * 2)
+
+    def test_existing_partial_catalog_and_finding_review(self):
+        self.cli("setup", "--manifest", self.manifest, "--confirm")
+        (self.server / "legacy.py").write_text(SERVICE)
+        pinned = git.commit(self.server, ["legacy.py"], "feat: establish existing behavior")
+        content = SPEC.replace("- **Delta:** new\n", "").replace("API: Automated · Device: Manual", "API: Manual")
+        content = content.replace("- **Statement:** A service responds with \"ready\".\n",
+                                  f"- **Statement:** A service responds with \"ready\".\n"
+                                  f"- **Evidence** (internal): server@{pinned} legacy.py:1 · status\n")
+        spec = self.input("CORE.md", content)
+        points = self.input("existing-points.yaml", {"points": [
+            {"case": "CORE-001", "id": "availability", "mode": "manual", "platform": "API",
+             "participants": ["server"], "steps": "Read status", "expected": "Ready"},
+        ]})
+        self.cli("specs", "CORE", "--file", spec, "--points", points, "--close")
+        partial = self.input("OTHER.md", "# OTHER — Unfinished\n")
+        self.cli("specs", "OTHER", "--file", partial)
+        self.assertEqual(self.cli("status")["modules"]["OTHER"]["state"], "draft")
+
+        draft = self.input("delta_CORE.md", """# Increase coverage
+## CORE
+#### CORE-NEW-checked · Status can be checked
+- **Delta:** new
+- **Requirement:** CORE-R01
+- **Type:** Success
+- **Given** a deployed service
+- **When** a caller checks availability
+- **Then** the service responds ready
+- **Verification:** API: Manual
+""")
+        agreement = {
+            "title": "Check availability", "objective": "Add the second status observation",
+            "tasks": [{"id": "T01", "title": "Check status", "repos": ["server", "client"], "cases": ["CORE-NEW-checked"]}],
+            "points": [{"case": "CORE-NEW-checked", "id": "availability", "mode": "manual", "platform": "API",
+                        "participants": ["server"], "steps": "Check status", "expected": "Ready"}],
+        }
+        agreement_file = self.input("proposal.yaml", agreement)
+        first = self.cli("propose", "first", "--file", agreement_file, "--delta", draft, "--freeze")
+        self.assertEqual(first["changes"], ["CORE-002"])
+        second = self.cli("propose", "second", "--file", agreement_file, "--delta", draft, "--freeze")
+        self.assertEqual(second["changes"], ["CORE-003"])
+        plan = self.input("server-plan.yaml", {
+            "phases": [{"id": "observation", "goal": "Check the output", "paths": ["legacy.py"]}],
+        })
+        self.cli("plan", "first", "T01", "server", "--file", plan, "--close")
+        finding = self.cli("finding", "first", "T01", "server", "--summary", "Existing name",
+                           "--evidence", "legacy.py defines status", "--blocking")["finding"]
+        result = self.cli("status", "--proposal", "first")
+        self.assertTrue(result["tasks"][0]["blockers"])
+        self.assertFalse(result["tasks"][1]["blockers"])
+        agreement["tasks"][0]["cases"] = ["CORE-002"]
+        agreement["points"][0]["case"] = "CORE-002"
+        agreement["decisions"] = [{"finding": finding["id"], "decision": "deferred",
+                                   "reason": "The existing name remains valid in this scope"}]
+        self.input("proposal.yaml", agreement)
+        revised = self.cli("propose", "review", "first", "--file", agreement_file, "--reason", "Review finding")
+        self.assertNotEqual(first["revision"], revised["revision"])
+        result = self.cli("status", "--proposal", "first")
+        self.assertFalse(result["tasks"][0]["blockers"])
+        self.assertEqual(result["findings"][0]["id"], finding["id"])
+        self.assertEqual(self.calls[0][0], "spec-verifier")
+
+    def test_two_proposals_share_one_regression_attempt(self):
+        suite_file = self.input("suite.yaml", SUITES)
+        (self.server / "run_tests.py").write_text("""from pathlib import Path
+from xml.etree import ElementTree as ET
+root = ET.Element("testsuite")
+for script in sorted(Path(".").glob("case_*.py")):
+    result = {}
+    exec(script.read_text(), result)
+    assert result["works"]
+    ET.SubElement(root, "testcase", classname="Service", name=script.stem)
+ET.ElementTree(root).write("report.xml")
+""")
+        git.commit(self.server, ["run_tests.py"], "test: add runner")
+        self.cli("setup", "--manifest", self.manifest, "--confirm", "--suite", f"server={suite_file}")
+
+        def agent(store, operation, settings, role, inputs, cwd, **options):
+            result = self.agent(store, operation, settings, role, inputs, cwd, **options)
+            if role == "implement":
+                ref = inputs["proposal"]
+                result["files"] = [{"path": f"case_{ref}.py", "content": "works = True\n"}]
+            return result
+
+        for ref, module in (("alpha", "ALPHA"), ("beta", "BETA")):
+            agreement = self.input(f"{ref}.yaml", {
+                "title": f"Deliver {ref}", "objective": "Verify independent behaviors",
+                "new_modules": {module: ref},
+                "tasks": [{"id": "T01", "title": ref, "repos": ["server"], "cases": [f"{module}-001"]}],
+                "points": [{"case": f"{module}-001", "id": "check", "mode": "automated", "platform": "API",
+                            "participants": ["server"], "steps": "Run the case", "expected": "It passes",
+                            "tests": [{"repo": "server", "suite": "default", "classname": "Service",
+                                       "name": f"case_{ref}"}]}],
+            })
+            delta = self.input(f"delta_{module}.md", SPEC.replace("CORE", module)
+                               .replace("## 4. Functional requirements", f"## {module}")
+                               .replace("API: Automated · Device: Manual", "API: Automated"))
+            self.cli("propose", ref, "--file", agreement, "--delta", delta, "--freeze")
+            plan = self.input(f"{ref}-plan.yaml", {
+                "phases": [{"id": "verify", "goal": "Add the independent case", "paths": [f"case_{ref}.py"]}],
+                "evidence": [{"requirement": f"{module}-R01", "path": f"case_{ref}.py", "line": 1}],
+            })
+            self.cli("plan", ref, "T01", "server", "--file", plan, "--close")
+            with patch("dsdd.agents.invoke", agent):
+                self.cli("implement", ref, "T01", "server")
+        for ref in ("alpha", "beta"):
+            request = self.cli("integrate", ref, "T01", "server", exit=3)
+            self.cli("integrate", ref, "T01", "server", "--approve", request["approval"])
+        released = self.cli("deliver", "shared", "--propose", "alpha", "--propose", "beta")
+        self.assertEqual(len(released["suites"]), 1)
+        attempt = released["suites"][0]["attempt"]
+        self.assertEqual([entry["attempts"] for entry in released["matrix"]], [[attempt], [attempt]])

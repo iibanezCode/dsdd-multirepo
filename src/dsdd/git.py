@@ -15,7 +15,7 @@ from .storage import relative_path
 def run(path: Path, *args: str, data=None, check=True) -> subprocess.CompletedProcess:
     result = subprocess.run(
         ["git", "-C", str(path), *args], input=data, capture_output=True,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"},
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_LITERAL_PATHSPECS": "1"},
     )
     if check and result.returncode:
         raise Blocked(result.stderr.decode(errors="replace").strip()
@@ -151,11 +151,7 @@ def merge_candidate(path: Path, destination: str, source: str, message: str) -> 
 
 def publish(path: Path, branch: str, expected: str, new: str, verify: dict[str, str] | None = None):
     """Update an integration ref and keep its active checkout in sync."""
-    if new == expected:
-        return
     active = next((tree.path for tree in worktrees(path) if tree.branch == branch), None)
-    if active and not clean(active):
-        raise Blocked(f"Integration checkout has local changes: {active}")
     command = ["git", "-C", str(path), "update-ref", "--stdin"]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True) as process:
@@ -172,9 +168,12 @@ def publish(path: Path, branch: str, expected: str, new: str, verify: dict[str, 
         reply("prepare")
         updated = False
         try:
-            if active:
-                if head_ref(active) != branch or not clean(active):
-                    raise Blocked(f"Integration checkout changed while preparing publication: {active}")
+            current = next((tree.path for tree in worktrees(path) if tree.branch == branch), None)
+            if current != active or (current and head_ref(current) != branch):
+                raise Blocked(f"Integration checkout changed while preparing publication: {active}")
+            if active and new != expected:
+                # The two-tree update preserves local changes when they do not
+                # overlap the new tree and rejects an unsafe update before publication.
                 run(active, "read-tree", "-m", "-u", expected, new)
                 updated = True
             reply("commit")

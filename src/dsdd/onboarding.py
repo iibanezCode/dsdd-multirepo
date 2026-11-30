@@ -43,15 +43,18 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
     data = yaml_data(manifest_file.read_bytes(), str(manifest_file))
     if data.get("schema") != 1 or not isinstance(data.get("repos"), list) or "profile" in data or "spec_format" in data:
         raise Invalid("Setup needs a standalone schema-1 manifest with repositories")
-    string(data.get("actor"), "decision identity")
+    product = workspace.load(root, data)
+    workspace.require_external_state(product, store)
+    proposed_suites = {repo: path.read_bytes() for repo, path in suite_files.items()}
+    for repo, content in proposed_suites.items():
+        product.resolve_repo(repo)
+        suites.from_bytes(content, product, repo)
     manifest = root / "product.yaml"
     staged = yaml_bytes(data)
     if manifest.exists() and manifest.read_bytes() != staged:
         current = yaml_data(manifest.read_bytes(), str(manifest))
         if current != data:
             raise Blocked("A different product manifest already exists here")
-    if len({item.get("name") for item in data["repos"] if isinstance(item, dict)}) != len(data["repos"]):
-        raise Invalid("Repository names must be unique")
     paths = []
     for entry in data["repos"]:
         path = Path(string(entry.get("path"), "repo path"))
@@ -74,6 +77,11 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
         head = git.resolve(path, "HEAD", required=False)
         current_branch = git.head_ref(path)
         create_from = entry.get("create_from")
+        inside(path, "AGENTS.md")
+        if path == root:
+            inside(path, "product.yaml")
+        if entry["name"] in proposed_suites:
+            inside(path, "dsdd.yaml")
         instructions = path / "CLAUDE.md"
         if instructions.exists() and not (instructions.is_symlink() and os.readlink(instructions) == "AGENTS.md") \
                 and not replace_instructions:
@@ -93,10 +101,6 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
     with store.lock(f"{root}/setup"):
         if not manifest.exists():
             manifest.write_bytes(staged)
-        product = workspace.load(root)
-        for repo, path in suite_files.items():
-            product.resolve_repo(repo)
-            suites.from_bytes(path.read_bytes(), product, repo)
         warnings = []
         for entry, path, branch, sha, head in configured:
             if head and not sha:
@@ -120,8 +124,8 @@ def setup(location: Path, manifest_file: Path, store: Store, confirmed: bool,
                 claude.unlink(missing_ok=True)
                 claude.symlink_to("AGENTS.md")
             names.append("CLAUDE.md")
-            if entry["name"] in suite_files:
-                inside(path, "dsdd.yaml").write_bytes(suite_files[entry["name"]].read_bytes())
+            if entry["name"] in proposed_suites:
+                inside(path, "dsdd.yaml").write_bytes(proposed_suites[entry["name"]])
                 names.append("dsdd.yaml")
             if head is None:
                 git.run(path, "add", "--", *names)

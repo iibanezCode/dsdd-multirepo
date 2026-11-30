@@ -4,11 +4,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 import re
 
+from . import contracts as contract_copies
 from . import git, proposals, specs, tasks
 from .catalog import Catalog, EVIDENCE, Effect, materialize
 from .errors import Blocked, Invalid
-from .points import JUnit_name, Point, evaluate, from_mapping, mappings, point_signature, verify_contract
-from .publish import docs_commit, read_mapping
+from .points import JUnit_name, Point, evaluate, from_mapping, mappings, point_signature
+from .publish import docs_commit, evidence_commit, read_mapping
 from .storage import Store, atomic, digest, identifier, inside, now, sequence, string, yaml_bytes, yaml_data
 from .testing import suites
 from .workspace import Product
@@ -206,7 +207,7 @@ def prepare(product: Product, release: str, selected: list[str], requested: dict
             entry = full_contracts.get(point.contract)
             if entry is None:
                 raise Blocked(f"{point.key}: missing contract {point.contract}")
-            verify_contract(product, entry, candidates, point.participants)
+            contract_copies.verify(product, entry, candidates, point.participants)
         else:
             entry = None
         per_point[point.key] = entry
@@ -324,6 +325,35 @@ def _issues(delivery, matrix, blockers, attempts):
     return "\n".join(lines) + "\n"
 
 
+def _evidence_files(store: Store, namespace: str, folder: str, manual: dict):
+    archived = {}
+    all_attempts = {}
+    indices = sorted((store.path / "attempts" / namespace).glob("*/index.json"))
+    for path in indices:
+        signature = path.parent.name
+        for attempt in suites.history(store, namespace, signature):
+            if attempt["state"] == "running":
+                continue
+            suite = attempt["inputs"]["definition"]
+            key = (suite["repo"], suite["name"])
+            all_attempts.setdefault(key, []).append(attempt)
+            target = f"{folder}/test-results/{key[0]}/{key[1]}/{attempt['id']}"
+            archived[f"{target}/attempt.yaml"] = yaml_bytes(attempt)
+            for name, checksum in attempt["reports"].items():
+                artifact = inside(store.path, f"{attempt['artifact_dir']}/{name}")
+                if artifact.is_file() and digest(content := artifact.read_bytes()) == checksum:
+                    archived[f"{target}/{name}"] = content
+    archived[f"{folder}/manual.yaml"] = yaml_bytes(manual)
+    return archived, all_attempts
+
+
+def _past_issues(matrix, attempts):
+    return any(row["exceptions"] or row["status"] == "failed" for row in matrix) or any(
+        not attempt["complete"] or any(test["status"] == "failed" for test in attempt["tests"])
+        for history in attempts.values() for attempt in history
+    )
+
+
 def _catalog_files(product, delivery):
     changes = delivery.changes.copy()
     references = {}
@@ -397,9 +427,9 @@ def _catalog_files(product, delivery):
                                              "contracts": delivery.contracts})}
 
 
-def deliver(product: Product, store: Store, release: str, selected: list[str], *,
-            requested: dict, preview: bool, retry: bool, manual: list[dict], exceptions: list[dict],
-            reversals: list[dict]):
+def _deliver(product: Product, store: Store, release: str, selected: list[str], *,
+             requested: dict, preview: bool, retry: bool, manual: list[dict], exceptions: list[dict],
+             reversals: list[dict]):
     prepared = prepare(product, release, selected, requested, reversals)
     if isinstance(prepared, dict):
         return prepared
@@ -423,24 +453,50 @@ def deliver(product: Product, store: Store, release: str, selected: list[str], *
                           "complete": bool(attempts.get(key, {}).get("complete"))} for key in sorted(prepared.suites)]}
     if preview:
         return result
-    issues = _issues(prepared, matrix, blockers, attempts)
-    if blockers:
-        filename = f"delivery/{namespace}/release/{release}/issues.md"
-        atomic(inside(store.path, filename), issues.encode())
-        return {**result, "issues": str(inside(store.path, filename))}
-    updates = _catalog_files(product, prepared)
     folder = f"release/{release}"
-    for key, attempt in attempts.items():
-        target = f"{folder}/test-results/{key[0]}/{key[1]}/{attempt['id']}"
-        updates[f"{target}/attempt.yaml"] = yaml_bytes(attempt)
-        for name in attempt["reports"]:
-            artifact = inside(store.path, f"{attempt['artifact_dir']}/{name}").read_bytes()
-            if digest(artifact) != attempt["reports"][name]:
-                raise Blocked(f"JUnit changed before publication: {attempt['id']}")
-            updates[f"{target}/{name}"] = artifact
+    archived, history = _evidence_files(store, namespace, folder, record)
+    issues = _issues(prepared, matrix, blockers, attempts)
+    if _past_issues(matrix, history):
+        issues += "\n## Attempt history\n\n"
+        for key, entries in sorted(history.items()):
+            for r in sorted(entries, key=lambda a: a["started"]):
+                state = "failed" if r["complete"] and any(t["status"] == "failed" for t in r["tests"]) else (
+                    "complete" if r["complete"] else "incomplete"
+                )
+                issues += f"- {'/'.join(key)} {r['id']}: {state}\n"
+    if blockers:
+        filename = f"delivery/{namespace}/{folder}/issues.md"
+        atomic(inside(store.path, filename), issues.encode())
+        archived[f"{folder}/issues.md"] = issues.encode()
+        sha = evidence_commit(product, store, release, prepared.parent, archived)
+        return {**result, "issues": str(inside(store.path, filename)), "evidence_commit": sha}
+    updates = {**_catalog_files(product, prepared), **archived}
     result.update(published_at=now(), actor=product.actor)
     updates[f"{folder}/release.yaml"] = yaml_bytes(result)
-    if any(row["exceptions"] for row in matrix):
+    if _past_issues(matrix, history):
         updates[f"{folder}/issues.md"] = issues.encode()
-    sha = docs_commit(product, store, prepared.parent, updates, f"docs: close release {release}", ("specs/", folder + "/"))
+    try:
+        sha = docs_commit(product, store, prepared.parent, updates, f"docs: close release {release}",
+                          ("specs/", folder + "/"))
+    except Blocked as error:
+        if product.docs.head() != prepared.parent:
+            raise CandidateAdvanced(str(error)) from error
+        raise
     return {**result, "commit": sha}
+
+
+class CandidateAdvanced(Blocked):
+    pass
+
+
+def deliver(product: Product, store: Store, release: str, selected: list[str], *,
+            requested: dict, preview: bool, retry: bool, manual: list[dict], exceptions: list[dict],
+            reversals: list[dict]):
+    for attempt in range(3):
+        try:
+            return _deliver(product, store, release, selected, requested=requested, preview=preview,
+                            retry=retry and attempt == 0, manual=manual if attempt == 0 else [],
+                            exceptions=exceptions if attempt == 0 else [], reversals=reversals)
+        except CandidateAdvanced:
+            if attempt == 2:
+                raise

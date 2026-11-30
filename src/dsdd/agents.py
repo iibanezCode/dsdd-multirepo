@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import json
+import os
+import shlex
+import sys
 import shutil
 import subprocess
 
@@ -73,13 +76,24 @@ def settings(config: dict, provider: str | None, role: str) -> Settings:
     return Settings(provider, model, effort)
 
 
-def command(config: Settings, role: str, space: Path, prompt: str) -> list[str]:
+def _hook_settings():
+    command = shlex.join([sys.executable, "-m", "dsdd.agent_hook"])
+    pre = [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": command, "timeout": 5}]}]
+    post = [{"hooks": [{"type": "command", "command": command, "timeout": 5}]}]
+    return {"PreToolUse": pre, "PostToolUse": post}
+
+
+def command(config: Settings, role: str, space: Path) -> list[str]:
     writing = role == "implement"
     schema = space / "schema.json"
     if config.provider == "codex":
         args = ["codex", "-a", "never", "exec", "--json", "--skip-git-repo-check",
                 "--sandbox", "workspace-write" if writing else "read-only",
                 "--output-schema", str(schema), "-o", str(space / "result.json")]
+        if writing:
+            hook = _hook_settings()["PostToolUse"][0]["hooks"][0]
+            args += ["-c", ('hooks.PostToolUse=[{hooks=[{type="command",command='
+                             + json.dumps(hook["command"]) + ',timeout=5}]}]')]
         if config.model:
             args += ["--model", config.model]
         if config.effort:
@@ -87,7 +101,10 @@ def command(config: Settings, role: str, space: Path, prompt: str) -> list[str]:
         return [*args, "-"]
     args = ["claude", "-p", "--output-format", "json", "--json-schema",
             json.dumps(SCHEMA), "--permission-mode", "acceptEdits" if writing else "plan",
+            "--strict-mcp-config", "--no-session-persistence",
             "--tools", "Read,Glob,Grep,Edit,Write" if writing else "Read,Glob,Grep"]
+    if writing:
+        args += ["--settings", json.dumps({"hooks": _hook_settings()})]
     if config.model:
         args += ["--model", config.model]
     if config.effort:
@@ -115,14 +132,16 @@ def _result(value) -> dict:
 
 
 def invoke(store: Store, operation: dict, config: Settings, role: str, inputs: dict,
-           cwd: Path, *, retry=False) -> dict:
+           cwd: Path, *, retry=False, checkouts=None, step_key=None) -> dict:
     identity = {**vars(config), "role": role}
     fingerprint = digest([identity, inputs])
-    step = operation["steps"].get(role)
+    step_key = step_key or role
+    step = operation["steps"].get(step_key)
     if step and step["fingerprint"] == fingerprint and step.get("result") and not retry:
         return step["result"]
     prompt = json.dumps({
         "role": role, "instructions": ROLES[role], "inputs": inputs,
+        "checkout_paths": checkouts or {},
         "confirmed_answers": operation["answers"].get(fingerprint, {}),
     }, indent=2, ensure_ascii=False)
     if not shutil.which(config.provider):
@@ -137,8 +156,17 @@ def invoke(store: Store, operation: dict, config: Settings, role: str, inputs: d
     with TemporaryDirectory(dir=agent_folder) as name:
         space = Path(name)
         (space / "schema.json").write_text(json.dumps(SCHEMA))
-        result = subprocess.run(command(config, role, space, prompt), input=prompt, text=True,
-                                capture_output=True, cwd=cwd)
+        env = os.environ.copy()
+        env.pop("DSDD_AGENT_SCOPE", None)
+        if role == "implement":
+            scope = space / "scope.json"
+            scope.write_text(json.dumps({"root": str(cwd.resolve()), "paths": inputs["paths"]}))
+            env["DSDD_AGENT_SCOPE"] = str(scope)
+            # Preserve package imports when a source checkout invokes the hook.
+            package = str(Path(__file__).resolve().parents[1])
+            env["PYTHONPATH"] = os.pathsep.join(filter(None, (package, env.get("PYTHONPATH"))))
+        result = subprocess.run(command(config, role, space), input=prompt, text=True,
+                                capture_output=True, cwd=cwd, env=env)
         log = agent_folder / f"{operation['id']}-{call['attempt']}.log"
         atomic(log, (result.stdout + "\n" + result.stderr).encode())
         call["log"] = str(log)
@@ -167,16 +195,17 @@ def invoke(store: Store, operation: dict, config: Settings, role: str, inputs: d
         except (ValueError, OSError, TypeError, AttributeError) as error:
             store.save_operation(operation)
             raise Blocked(f"Invalid {config.provider} output. Log: {log}") from error
-    operation["steps"][role] = {"fingerprint": fingerprint, "result": response}
+    operation["steps"][step_key] = {"fingerprint": fingerprint, "result": response}
     store.save_operation(operation)
     return response
 
 
-def completed(response: dict, operation: dict, role: str) -> dict:
+def completed(response: dict, operation: dict, role: str, *, step_key=None) -> dict:
     if response["status"] == "questions":
         question = response["questions"][0]
-        operation["pending"] = {**question, "role": role,
-                                "fingerprint": operation["steps"][role]["fingerprint"]}
+        key = step_key or role
+        operation["pending"] = {**question, "role": key,
+                                "fingerprint": operation["steps"][key]["fingerprint"]}
         raise Blocked(f"{question['question']}\n{question['evidence']}\nRecommendation: {question['recommendation']}")
     if response["status"] != "complete" or (role.endswith("verifier") and response["findings"]):
         raise Blocked("\n".join([response["summary"], *response["findings"]]))

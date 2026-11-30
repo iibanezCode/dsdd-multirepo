@@ -43,13 +43,16 @@ class Product:
         return digest(str(self.root))[:24]
 
 
-def load(root: Path) -> Product:
+def load(root: Path, data: dict | None = None) -> Product:
     root = root.resolve()
     manifest = root / "product.yaml"
-    try:
-        raw = yaml_data(manifest.read_bytes(), str(manifest))
-    except FileNotFoundError as error:
-        raise Invalid(f"Missing {manifest}") from error
+    if data is None:
+        try:
+            raw = yaml_data(manifest.read_bytes(), str(manifest))
+        except FileNotFoundError as error:
+            raise Invalid(f"Missing {manifest}") from error
+    else:
+        raw = data
     if raw.get("schema") != 1 or "profile" in raw or "spec_format" in raw:
         raise Invalid(f"{manifest}: expected standalone DSDD schema 1")
     name = identifier(raw.get("product"), "product ID")
@@ -121,3 +124,9 @@ def discover(cwd: Path, store: Store, *, explicit: Path | None = None) -> Produc
             raise Blocked("Multiple products match. Select --root: " + ", ".join(str(p.root) for p in products))
         raise Blocked("Cannot discover a DSDD product. Use --root or run setup.")
     return products[0]
+
+
+def require_external_state(product: Product, store: Store) -> None:
+    for repo in product.repos.values():
+        if store.path.is_relative_to(repo.path) or repo.path.is_relative_to(store.path):
+            raise Invalid(f"Operation state must be outside product checkouts: {store.path}")

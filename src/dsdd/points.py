@@ -1,13 +1,11 @@
 """Stable verification points and the common evidence evaluator."""
 
 from dataclasses import dataclass
-from pathlib import Path
 import re
 
-from . import git
 from .catalog import ID, Item, value_of
 from .errors import Blocked, Invalid
-from .storage import digest, identifier, relative_path, sequence, string
+from .storage import digest, identifier, sequence, string
 
 
 @dataclass(frozen=True)
@@ -118,20 +116,6 @@ def evaluate(point: Point, attempts: dict, manual: dict, *, local_repo: str | No
         else:
             results.append("passed")
     return "failed" if "failed" in results else "pending" if "pending" in results else "passed"
-
-
-def verify_contract(product, contract: dict, candidates: dict, participants: tuple[str, ...]) -> None:
-    name = relative_path(contract.get("path"), "contract path")
-    path = f"contracts/{name}"
-    source = git.blob(product.root, string(contract.get("revision"), "contract revision"), path)
-    if source is None or digest(source) != contract.get("sha256"):
-        raise Blocked(f"Contract source differs from its frozen hash: {name}")
-    for repo in participants:
-        if repo == product.docs.name:
-            continue
-        copy = git.blob(product.resolve_repo(repo).path, candidates[repo], path)
-        if copy != source:
-            raise Blocked(f"{repo}: contract copy differs from the frozen source: {name}")
 
 
 def check_case_points(item: Item, points: list[Point]):

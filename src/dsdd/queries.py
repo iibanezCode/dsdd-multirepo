@@ -44,7 +44,7 @@ def status(product: Product, store: Store, selected: str | None, task_id: str | 
                 state, sha = tasks.task_status(product, p, key, repository)
                 reasons = tasks.blockers(product, p, definition, repository) if state not in {"cancelled", "integrated"} else []
                 mapping = {"pending": "plan", "planning": "plan", "draft": "plan",
-                           "planned": "implement", "implemented": "integrate"}
+                           "planned": "implement", "implementing": "implement", "implemented": "integrate"}
                 row = {"proposal": p.id, "task": key, "repo": repo, "state": state,
                        "commit": sha, "blockers": [{"message": reason, "actor": product.actor} for reason in reasons]}
                 if not reasons and state in mapping:

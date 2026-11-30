@@ -15,6 +15,7 @@ from .workspace import Product
 
 REF = r"[a-z0-9][a-z0-9-]*"
 TASK = r"T\d{2}"
+PROVISIONAL = re.compile(r"(?<![A-Za-z0-9-])([A-Z][A-Z0-9]*)-([RDP]-)?NEW-([a-z0-9]+(?:-[a-z0-9]+)*)(?![A-Za-z0-9-])")
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,37 @@ def _read_deltas(product: Product, parent: str, folder: str, paths: list[Path]):
     return output
 
 
+def _allocate(product: Product, base: str, data: dict, deltas: dict[str, bytes]):
+    catalog = Catalog.read(product.root, base)
+    reserved = set(catalog.items) | catalog.retired
+    for proposal in all_frozen(product, base):
+        reserved.update(proposal.changes)
+    replacements = {}
+    for raw in deltas.values():
+        for match in PROVISIONAL.finditer(raw.decode()):
+            token, module, kind = match[0], match[1], (match[2] or "").rstrip("-")
+            if token in replacements:
+                continue
+            width = 2 if kind else 3
+            candidate = next((f"{module}-{kind}{number:0{width}d}" for number in range(1, 10 ** width)
+                              if f"{module}-{kind}{number:0{width}d}" not in reserved), None)
+            if candidate is None:
+                raise Blocked(f"No IDs available for provisional item {token}")
+            replacements[token] = candidate
+            reserved.add(candidate)
+
+    def convert(value):
+        if isinstance(value, str):
+            return PROVISIONAL.sub(lambda match: replacements.get(match[0], match[0]), value)
+        if isinstance(value, list):
+            return [convert(item) for item in value]
+        if isinstance(value, dict):
+            return {key: convert(item) for key, item in value.items()}
+        return value
+
+    return convert(data), {name: convert(raw.decode()).encode() for name, raw in deltas.items()}
+
+
 def compose(product: Product, store: Store, operation: dict, ref: str, *, file: Path | None, paths: list[Path],
             objective: str | None, freeze: bool, review: bool, reason: str | None, provider: str | None):
     folder = location(ref)
@@ -217,13 +249,14 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
         data = yaml_data(file.read_bytes(), str(file))
     elif objective:
         role = "propose-review" if review else "propose"
-        response = agents.completed(agents.invoke(
-            store, operation, agents.settings(product.providers, provider, role), role,
-            {"proposal": ref, "objective": objective, "docs_commit": parent,
-             "template": {"title": "", "objective": objective, "tasks": [], "points": [], "contracts": {}},
-             "findings": findings(product, original) if original else {},
-             "catalog_modules": sorted(Catalog.read(product.root, parent).documents)}, product.root
-        ), operation, role)
+        with git.isolated(product.root, parent, store.path / "worktrees") as pinned:
+            response = agents.completed(agents.invoke(
+                store, operation, agents.settings(product.providers, provider, role), role,
+                {"proposal": ref, "objective": objective, "docs_commit": parent,
+                 "template": {"title": "", "objective": objective, "tasks": [], "points": [], "contracts": {}},
+                 "findings": findings(product, original) if original else {},
+                 "catalog_modules": sorted(Catalog.read(product.root, parent).documents)}, pinned
+            ), operation, role)
         data = None
         for result in response["files"]:
             path = result["path"]
@@ -253,6 +286,7 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
         return {"proposal": ref, "state": "draft", "next": f"dsdd propose {ref} --freeze"}
 
     base = parent
+    data, deltas = _allocate(product, base, data, deltas)
     changes = _change_set(product, data, deltas, base)
     tasks = _validate_tasks(product, data, changes)
     if not tasks:

@@ -3,9 +3,9 @@
 from pathlib import Path
 import re
 
-from . import agents, git, proposals
+from . import agents, contracts, git, proposals, scope
 from .errors import Blocked, Invalid
-from .points import evaluate, verify_contract
+from .points import evaluate
 from .publish import read_mapping
 from .storage import Store, digest, identifier, inside, relative_path, sequence, string, yaml_bytes, yaml_data
 from .testing import suites
@@ -55,7 +55,7 @@ def blockers(product: Product, proposal: proposals.Proposal, definition: dict, r
     for finding in proposals.findings(product, proposal).values():
         if finding["id"] in resolved or not finding.get("blocks"):
             continue
-        if [definition["id"], repo.name] in finding.get("affected", []):
+        if [definition["id"], repo.name] in finding.get("affected", []) and not finding.get("phase"):
             out.append(f"{finding['id']}: {finding['summary']}")
     return out
 
@@ -178,24 +178,34 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
                 base=base, agreement=_agreement(proposal, definition), state="draft")
     if close:
         role = "plan-verifier"
-        with git.isolated(repository.path, base, store.path / "worktrees") as pinned:
-            result = agents.invoke(store, operation, agents.settings(product.providers, provider, role),
-                                   role, {**snapshot, "plan": data}, pinned)
-        agents.completed(result, operation, role)
-        data["state"] = "planned"
+        previous_phases = {phase["id"]: phase for phase in old["phases"]} if old else {}
+        changed = git.changed(repository.path, old["base"], base) if old and old["base"] != base else set()
+        same_agreement = old and old.get("agreement") == data["agreement"]
+        complete = []
+        verified = []
+        for phase in data["phases"]:
+            phase_id = phase["id"]
+            unaffected = (same_agreement and old["state"] in {"planned", "implementing"}
+                          and previous_phases.get(phase_id) == phase
+                          and not any(scope.includes(name, phase["paths"]) for name in changed))
+            if unaffected and phase_id in old.get("completed_phases", []):
+                complete.append(phase_id)
+            if not unaffected:
+                verified.append(phase_id)
+        if verified:
+            with git.isolated(repository.path, base, store.path / "worktrees") as pinned:
+                result = agents.invoke(store, operation, agents.settings(product.providers, provider, role),
+                                       role, {**snapshot, "plan": data, "verify_phases": verified}, pinned)
+            agents.completed(result, operation, role)
+        data["completed_phases"] = complete
+        data["state"] = "implementing" if complete else "planned"
     commit = _write_record(cwd, filename, data, f"docs: {'close' if close else 'draft'} {task} plan")
     return {"proposal": ref, "task": task, "repo": repo, "state": data["state"],
             "worktree": str(cwd), "commit": commit}
 
 
-def _dirty_paths(cwd):
-    tracked = git.text(git.run(cwd, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"))
-    other = git.text(git.run(cwd, "ls-files", "--others", "--exclude-standard", "-z"))
-    return set(filter(None, tracked.split("\0") + other.split("\0")))
-
-
 def implement(product: Product, store: Store, operation: dict, ref: str, task: str, repo: str,
-              *, provider: str | None, retry: bool):
+              *, provider: str | None, retry: bool, selected_phase: str | None = None):
     proposal, repository, definition = task_context(product, ref, task, repo)
     pending = blockers(product, proposal, definition, repository)
     if pending:
@@ -203,7 +213,7 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
     cwd = _worktree(product, store, proposal, repository, task)
     current = git.resolve(cwd, "HEAD")
     data = state_at(proposal, repository, task, current)
-    if not data or data["state"] not in {"planned", "implemented"}:
+    if not data or data["state"] not in {"planned", "implementing", "implemented"}:
         raise Blocked(f"{ref}/{task}/{repo} needs a closed plan")
     if data["state"] == "implemented" and git.clean(cwd) and data["agreement"] == _agreement(proposal, definition):
         return {"proposal": ref, "task": task, "repo": repo, "state": "implemented", "commit": current}
@@ -215,20 +225,57 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         name == p or name.startswith(p + "/") for name in git.changed(repository.path, data["base"], base) for p in allowed
     ):
         raise Blocked("Integration changes affect this plan. Reverify the affected phases.")
-    for phase in data["phases"]:
+    remaining = {phase["id"]: phase for phase in data["phases"]
+                 if phase["id"] not in data.get("completed_phases", [])}
+    if selected_phase and selected_phase not in {phase["id"] for phase in data["phases"]}:
+        raise Invalid(f"Unknown phase {selected_phase}")
+    impediments = {}
+    ready_phases = []
+    resolved = {decision.get("finding") for decision in proposal.data.get("decisions", [])}
+    local_findings = proposals.findings(product, proposal)
+    for phase_id, phase in remaining.items():
+        reasons = []
         for entry in phase.get("artifacts", []):
             dependency = product.resolve_repo(entry["repo"])
-            sha = git.resolve(dependency.path, entry["commit"])
-            if git.blob(dependency.path, sha, entry["path"]) is None:
-                raise Blocked(f"{phase['id']}: missing artifact {entry['repo']}/{entry['path']}")
+            sha = git.resolve(dependency.path, entry["commit"], required=False)
+            if not sha or git.blob(dependency.path, sha, entry["path"]) is None:
+                reasons.append(f"missing artifact {entry['repo']}/{entry['path']}")
+        for finding in local_findings.values():
+            if finding.get("phase") == phase_id and finding["id"] not in resolved and finding.get("blocks"):
+                if [task, repo] in finding.get("affected", []):
+                    reasons.append(f"{finding['id']}: {finding['summary']}")
+        if reasons:
+            impediments[phase_id] = reasons
+        elif not selected_phase or selected_phase == phase_id:
+            ready_phases.append(phase_id)
+    if remaining and not ready_phases:
+        ids = [selected_phase] if selected_phase else list(impediments)
+        reasons = [f"{phase_id}: {reason}" for phase_id in ids for reason in impediments.get(phase_id, [])]
+        raise Blocked("\n".join(reasons) or "No pending phase matches this request")
+    allowed = list(dict.fromkeys(path for phase_id in ready_phases for path in remaining[phase_id]["paths"]))
+    scoped_contracts = {
+        point.contract: proposal.contracts[point.contract] for point in proposal.points.values()
+        if point.case in definition.get("cases", []) and point.contract and repo in point.participants
+    }
     input_keys = {"proposal": ref, "repo": repo, "task": task, "revision": proposal.revision,
-                  "plan": data, "paths": allowed, "worktree_base": current}
+                  "plan": data, "phases": ready_phases, "paths": allowed,
+                  "worktree_base": current, "contracts": scoped_contracts}
     ready = operation["steps"].get("code")
-    if ready and ready["commit"] == current:
+    if not remaining:
+        candidate = current
+    elif ready and ready["commit"] == current and ready.get("phases") == ready_phases:
         candidate = current
     else:
-        if _dirty_paths(cwd):
+        previous_sync = operation["steps"].get("contracts", {})
+        owned = set(previous_sync.get("paths", [])) if previous_sync.get("base") == current else set()
+        dirty = scope.changed(cwd) - owned
+        if dirty:
             raise Blocked(f"Review local changes in the task checkout before starting: {cwd}")
+        contract_paths = contracts.synchronize(product, cwd, scoped_contracts)
+        operation["steps"]["contracts"] = {"base": current, "paths": contract_paths}
+        store.save_operation(operation)
+        with_contracts = sorted(set(allowed) | set(contract_paths))
+        input_keys["paths"] = with_contracts
         role = "implement"
         result = agents.invoke(store, operation, agents.settings(product.providers, provider, role),
                                role, input_keys, cwd, retry=retry)
@@ -237,30 +284,35 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
             raise Blocked("Implementation agent moved the task checkout or its branch")
         for change in result["files"]:
             name = relative_path(change["path"], "implementation file")
-            if not any(name == path or name.startswith(path + "/") for path in allowed):
-                raise Blocked(f"Agent output includes a file outside the closed plan: {name}")
+            if diagnostic := scope.check(cwd, name, allowed):
+                raise Blocked(diagnostic.message)
             target = inside(cwd, name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(change["content"])
-        changed = _dirty_paths(cwd)
-        outside = {name for name in changed if not any(name == path or name.startswith(path + "/") for path in allowed)}
+        changed = scope.changed(cwd)
+        outside = scope.diagnostics(cwd, with_contracts)
         if outside:
-            raise Blocked(f"Implementation changed paths outside the plan: {', '.join(sorted(outside))}")
+            raise Blocked("\n".join(message.message for message in outside))
         if result["findings"]:
             raise Blocked("Resolve implementation findings before marking the task implemented:\n" + "\n".join(result["findings"]))
         candidate = git.commit(cwd, sorted(changed), f"feat: implement {task}") if changed else current
-        operation["steps"]["code"] = {"commit": candidate}
+        operation["steps"]["code"] = {"commit": candidate, "phases": ready_phases}
         store.save_operation(operation)
+    data["completed_phases"] = list(dict.fromkeys([*data.get("completed_phases", []), *ready_phases]))
+    if set(remaining) - set(ready_phases):
+        data["state"] = "implementing"
+        checkpoint = _write_record(cwd, record_path(ref, task), data, f"docs: record {task} phase progress")
+        return {"proposal": ref, "task": task, "repo": repo, "state": "implementing", "commit": checkpoint,
+                "completed_phases": data["completed_phases"], "phase_blockers": impediments}
     requested = [p for p in proposal.points.values()
                  if p.case in definition.get("cases", []) and p.mode == "automated" and not p.joint
                  and any(link.repo == repo for link in p.links)]
     candidates = {**product.heads(), repo: candidate}
+    for contract in scoped_contracts.values():
+        contracts.verify(product, contract, candidates, (repo,))
     configured = suites.configured(product, {repo: candidate})
     evidence = {}
     for point in requested:
-        contracts = {point.contract: proposal.contracts[point.contract]} if point.contract else {}
-        if point.contract:
-            verify_contract(product, contracts[point.contract], candidates, (repo,))
         for link in (test for test in point.links if test.repo == repo):
             key = (repo, link.suite)
             if key not in configured:
@@ -275,26 +327,32 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
     if unresolved:
         raise Blocked(f"Local verification is incomplete: {', '.join(unresolved)}")
     data.update(state="implemented", tested=candidate,
-                local_attempts=[{"attempt": x["id"], "inputs": x["inputs"], "reports": x["reports"]}
+                local_attempts=[{"attempt": x["id"], "inputs": x["inputs"], "reports": x["reports"],
+                                 "artifact_dir": x["artifact_dir"]}
                                 for x in evidence.values()])
     sha = _write_record(cwd, record_path(ref, task), data, f"docs: record {task} implementation")
     return {"proposal": ref, "task": task, "repo": repo, "state": "implemented", "commit": sha}
 
 
 def finding(product: Product, store: Store, ref: str, task: str, repo: str, *,
-            summary: str, evidence: str, blocking: bool, affected: list[tuple[str, str]]):
+            summary: str, evidence: str, blocking: bool, affected: list[tuple[str, str]],
+            phase: str | None = None):
     proposal, repo_obj, definition = task_context(product, ref, task, repo)
     cwd = _worktree(product, store, proposal, repo_obj, task)
     target = f"{proposals.task_prefix(ref, task)}/findings.yaml"
     head = git.resolve(cwd, "HEAD")
     data = read_mapping(cwd, head, target, {"findings": []})
+    if phase is not None:
+        plan = state_at(proposal, repo_obj, task, head)
+        if not plan or phase not in {entry["id"] for entry in plan["phases"]}:
+            raise Invalid(f"Unknown finding phase {phase}")
     for key, name in affected:
         if key not in proposal.tasks or name not in proposal.tasks[key]["repos"]:
             raise Invalid(f"Unknown affected task {key}/{name}")
     entry = {"id": f"{repo}-{task}-F{len(data['findings']) + 1:02d}", "summary": string(summary, "finding summary"),
              "evidence": string(evidence, "finding evidence"), "repo": repo, "task": task,
              "source": head, "affected": [list(scope) for scope in (affected or [(task, repo)])],
-             "blocks": blocking, "actor": product.actor}
+             "blocks": blocking, "actor": product.actor, **({"phase": phase} if phase else {})}
     data["findings"].append(entry)
     sha = _write_record(cwd, target, data, f"docs: record finding {entry['id']}")
     return {"finding": entry, "commit": sha}
@@ -325,6 +383,12 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
     plan = state_at(proposal, repository, task, source)
     if not plan or plan["state"] != "implemented" or plan["agreement"] != _agreement(proposal, definition):
         raise Blocked(f"{ref}/{task}/{repo} needs current implementation evidence")
+    tested = plan["tested"]
+    if not git.ancestor(repository.path, tested, source) or any(
+        not path.startswith(proposals.task_prefix(ref, task) + "/")
+        for path in git.changed(repository.path, tested, source)
+    ):
+        raise Blocked("Task source has changed since local verification")
     token = digest([ref, task, repo, repository.branch, source, destination, product.actor])
     result = {"proposal": ref, "task": task, "repo": repo, "destination": repository.branch,
               "source_sha": source, "destination_sha": destination, "approval": token,

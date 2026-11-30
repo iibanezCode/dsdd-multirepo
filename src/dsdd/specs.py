@@ -3,7 +3,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 
-from . import agents, git
+from . import agents, git, inventory
 from .catalog import Catalog, EVIDENCE, PREFIX, parse
 from .errors import Blocked, Invalid
 from .points import check_case_points, from_mapping
@@ -37,20 +37,12 @@ def evidence(product: Product, document, candidates: dict, *, required=True):
                 raise Blocked(f"{item.id}: evidence symbol {symbol} missing from {repo}/{path}")
 
 
-def inventory(product: Product, heads: dict) -> dict:
-    return {"baseline": heads, "repositories": {
-        name: {"stack": product.repos[name].stack,
-               "files": git.files(product.repos[name].path, sha)}
-        for name, sha in heads.items()
-    }}
-
-
 def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
         source: Path | None, name: str | None, points_file: Path | None, close: bool, provider: str | None):
     heads = product.heads()
     parent = heads[product.docs.name]
     if prefix is None:
-        return inventory(product, heads)
+        return inventory.inspect(product, heads)
     prefix = identifier(prefix, "module ID", PREFIX)
     target = f"specs/{prefix}.md"
     current = git.blob(product.root, parent, target)
@@ -59,6 +51,13 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
     snapshot = {"module": prefix, "name": name or prefix, "sources": heads, "target": target,
                 "draft_hash": digest(current) if current else None}
     fingerprint = digest(snapshot)
+    gathered = operation["steps"].get("inventory")
+    if gathered and gathered.get("sources") == heads:
+        scanned = gathered["result"]
+    else:
+        scanned = inventory.inspect(product, heads)
+        operation["steps"]["inventory"] = {"sources": heads, "result": scanned}
+        store.save_operation(operation)
     draft = operation["steps"].get("draft")
     if source:
         content = source.read_text()
@@ -67,14 +66,24 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
     elif draft and draft["fingerprint"] == fingerprint:
         content = draft["content"]
     else:
-        snapshot["inventory"] = inventory(product, heads)["repositories"]
         with ExitStack() as stack:
             checkouts = {repo: str(stack.enter_context(git.isolated(product.repos[repo].path, sha,
                                                                      store.path / "worktrees")))
                          for repo, sha in heads.items()}
+            survey = {}
+            for repo, report in scanned["repositories"].items():
+                if report["entry_points_supported"] or repo == product.docs.name:
+                    continue
+                role = "repo-analyst"
+                key = f"{role}/{repo}"
+                analyzed = agents.invoke(store, operation, agents.settings(product.providers, provider, role),
+                                        role, {"repo": repo, "sha": heads[repo], "module": prefix,
+                                               "inventory": report}, Path(checkouts[repo]), step_key=key)
+                survey[repo] = agents.completed(analyzed, operation, role, step_key=key)["summary"]
+            snapshot["inventory"] = {"extractors": scanned["repositories"], "repo_analysis": survey}
             response = agents.completed(agents.invoke(
                 store, operation, agents.settings(product.providers, provider, "spec-drafter"),
-                "spec-drafter", {**snapshot, "checkouts": checkouts}, Path(checkouts[product.docs.name])
+                "spec-drafter", snapshot, Path(checkouts[product.docs.name]), checkouts=checkouts
             ), operation, "spec-drafter")
         files = response["files"]
         if len(files) != 1 or files[0]["path"] != target:
@@ -108,11 +117,25 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
                          for repo, sha in heads.items()}
             reviewer = agents.settings(product.providers, provider, "spec-verifier")
             agents.completed(agents.invoke(store, operation, reviewer, "spec-verifier",
-                                           {**snapshot, "spec": content, "checkouts": checkouts},
-                                           Path(checkouts[product.docs.name])), operation, "spec-verifier")
+                                           {**snapshot, "spec": content},
+                                           Path(checkouts[product.docs.name]), checkouts=checkouts), operation, "spec-verifier")
     if map_data["modules"].get(prefix, {}).get("state") == "closed":
         raise Blocked(f"Update closed module {prefix} through a proposal")
     map_data["baseline"] = {**map_data["baseline"], **heads}
+    entry_ids = {entry["id"]: entry for entry in map_data.get("entries", [])}
+    for entry in scanned["entries"]:
+        entry_ids.setdefault(entry["id"], entry)
+    for entry in entry_ids.values():
+        for item in document.items:
+            if item.kind != "requirement":
+                continue
+            links = [EVIDENCE.fullmatch(line.removeprefix("- **Evidence** (internal):").strip().removeprefix("- "))
+                     for line in item.parts.get("Evidence", ())]
+            if any(match and (match[1], match[3], match[5]) == (entry["repo"], entry["path"], entry["symbol"])
+                   for match in links):
+                entry.update(module=prefix, state="verified" if close else "inferred")
+                entry["requirements"] = sorted(set(entry["requirements"]) | {item.id})
+    map_data["entries"] = list(entry_ids.values())
     map_data["modules"][prefix] = {"name": name or prefix, "state": "closed" if close else "draft",
                                   "sources": heads}
     new = docs_commit(product, store, parent, {
