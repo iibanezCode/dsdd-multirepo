@@ -6,7 +6,7 @@ description: Incorporate an existing or empty multirepo product into DSDD and co
 Resolve `DSDD` to the checkout containing this skill. Run the named
 helpers with `uv run --script "$DSDD/scripts/HELPER.py" --root DOCS`. Run `uv run --script
 "$DSDD/scripts/workflow.py" --root DOCS --json setup` to inspect the product
-and local Git configuration. Read model section 4.1 with `show.py --model`.
+and local Git configuration. Read model section 4.1 with `show.py --model 4.1`.
 
 Prepare the manifest with the confirmed repo roots, actor, and local
 integration branches. Confirm these selections with the user before invoking
@@ -22,8 +22,5 @@ confirmation, use `--update --expected SHA --update-token TOKEN --confirm` with
 the confirmed draft. Repo additions, checkout relocation, integration branch and
 decision identity changes are supported; suite edits use ordinary commits.
 
-Setup and explicit updates stamp the informational `harness` mapping with the
-executed version and whether the harness checkout has local changes. Do not ask
-the user to manage this value. A manifest without it remains readable, and a
-recorded/executed difference is shown by `status` as information only; it never
-blocks setup, implementation, or delivery.
+Setup and explicit updates stamp the informational `harness` mapping (§4.1).
+Do not ask the user to manage this value.
