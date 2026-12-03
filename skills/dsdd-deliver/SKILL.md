@@ -36,5 +36,5 @@ preserve the old file and inspect the diagnostic before continuing.
 
 Inspect `trace_diagnostics` and `untraced`; investigate or correct unambiguous
 references when possible. Missing trace information alone does not block
-delivery, but it does not replace execution evidence or approvals. If a fix advances specs, obtain the selection again
-and reconfirm if material.
+delivery, but it does not replace execution evidence or approvals. If a fix
+advances specs, obtain the selection again and reconfirm if material.
