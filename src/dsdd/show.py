@@ -40,7 +40,7 @@ def _snapshot(args):
         if args.proposal or args.at:
             raise Invalid("A draft snapshot already fixes the source")
         document = parse(args.file.read_text(), args.file.name)
-        return Catalog({document.module: document}), None, None
+        return Catalog({document.spec_module: document}), None, None
     explicit = args.root
     if explicit and not args.proposal:
         root = explicit.resolve()
@@ -65,14 +65,14 @@ def catalog_query(args):
             raise Invalid("Task and repo filters require a proposal")
         if args.repo:
             product.resolve_repo(args.repo)
-        if task and task not in proposal.tasks:
+        if task and not any(key[0] == task for key in proposal.tasks):
             raise Invalid(f"Unknown task {task}")
         scope = {
             case for key, definition in proposal.tasks.items()
-            if (not task or key == task) and (not args.repo or args.repo in definition["repos"])
+            if (not task or key[0] == task) and (not args.repo or args.repo == definition["repo"])
             for case in definition.get("cases", [])
         }
-        if task and args.repo and args.repo not in proposal.tasks[task]["repos"]:
+        if task and args.repo and (task, args.repo) not in proposal.tasks:
             raise Invalid(f"{task} does not apply to {args.repo}")
         scope.update(item.parent for key, change in changes.items() if key in scope
                      for item in (change.after or change.before,) if item.parent)
@@ -83,7 +83,7 @@ def catalog_query(args):
         visible.update({key: value.after or value.before for key, value in changes.items()})
     if not selected:
         return [{
-            "id": item.id, "title": item.title, "module": item.module, "line": item.line,
+            "id": item.id, "title": item.title, "spec_module": item.spec_module, "line": item.line,
             **({"change": changes[item.id].operation} if item.id in changes else {}),
         } for item in visible.values()
            if (scope is None or item.id in scope) and (not changes or item.id in changes or scope is not None)]
@@ -99,7 +99,7 @@ def catalog_query(args):
             module = next(iter(catalog.documents)) if key == "index" else key
             output.extend({"id": item.id, "title": item.title, "line": item.line}
                           for item in visible.values()
-                          if item.module == module and (scope is None or item.id in scope))
+                          if item.spec_module == module and (scope is None or item.id in scope))
             continue
         if ":" in key:
             module, _, number = key.partition(":")
@@ -119,7 +119,7 @@ def catalog_query(args):
             raise Invalid(f"Unknown ID {key}")
         change = changes.get(key)
         output.append({
-            "id": key, "module": item.module, "line": item.line,
+            "id": key, "spec_module": item.spec_module, "line": item.line,
             "text": None if change and change.after is None and not args.literal else item.render(),
             **({"revision": proposal.revision} if proposal else {}),
             **({"change": change.operation} if change else {}),

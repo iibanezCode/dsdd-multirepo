@@ -5,9 +5,9 @@ import argparse
 import json
 import sys
 
-from . import agents, deliver, onboarding, proposals, queries, specs, tasks, workspace
+from . import agents, deliver, git, onboarding, proposals, queries, specs, tasks, workspace
 from .errors import Blocked, DSDDError, Invalid
-from .storage import Store, sequence, yaml_data
+from .storage import Store, digest, sequence, suite_resource_lock, yaml_data
 
 
 def _parser():
@@ -20,13 +20,14 @@ def _parser():
     setup = commands.add_parser("setup", help="audit or register a product")
     setup.add_argument("--manifest", type=Path)
     setup.add_argument("--confirm", action="store_true")
-    setup.add_argument("--migrate-manifest", action="store_true", help="replace a committed bootstrap manifest")
-    setup.add_argument("--replace-claude", action="store_true", help="approve consolidating existing Claude instructions")
-    setup.add_argument("--suite", action="append", default=[], metavar="REPO=FILE")
+    setup.add_argument("--update", action="store_true")
+    setup.add_argument("--preview-update", action="store_true")
+    setup.add_argument("--expected", help="specs SHA confirmed for a manifest update")
+    setup.add_argument("--update-token", help="confirmation token from manifest update preview")
     setup.add_argument("--run-suites", action="store_true")
 
     catalog = commands.add_parser("specs", help="inventory or verify an existing behavior module")
-    catalog.add_argument("module", nargs="?")
+    catalog.add_argument("spec_module", nargs="?")
     catalog.add_argument("--file", type=Path)
     catalog.add_argument("--name")
     catalog.add_argument("--points", type=Path)
@@ -53,6 +54,8 @@ def _parser():
             command.add_argument("--close", action="store_true")
         if name == "implement":
             command.add_argument("--retry", action="store_true")
+            command.add_argument("--new-verification", action="store_true")
+            command.add_argument("--manual", type=Path, help="legacy task input; manual validation belongs to delivery")
             command.add_argument("--phase")
         if name == "integrate":
             command.add_argument("--approve")
@@ -68,10 +71,11 @@ def _parser():
     release.add_argument("--propose", dest="proposals", action="append", required=True)
     release.add_argument("--candidate", action="append", default=[], metavar="REPO=SHA")
     release.add_argument("--preview", action="store_true")
+    release.add_argument("--confirm", help="confirm the selection token returned by preview")
+    release.add_argument("--confirm-close", help="confirm the presented final results token")
     release.add_argument("--retry", action="store_true", help="explicitly retry current suite attempts")
     release.add_argument("--manual", type=Path)
     release.add_argument("--exceptions", type=Path)
-    release.add_argument("--reversals", type=Path)
 
     for name in ("status", "validate"):
         query = commands.add_parser(name)
@@ -86,6 +90,7 @@ def _parser():
     resume.add_argument("--answer")
     resume.add_argument("--result", type=Path)
     resume.add_argument("--retry", action="store_true")
+    resume.add_argument("--manual", type=Path)
     return parser
 
 
@@ -129,8 +134,8 @@ def _list(path, key):
 
 def _read_only(args):
     return (args.command in {"status", "validate"}
-            or args.command == "setup" and not args.manifest
-            or args.command == "specs" and not args.module
+            or args.command == "setup" and (not args.manifest or args.preview_update)
+            or args.command == "specs" and not args.spec_module
             or args.command == "integrate" and not args.approve
             or args.command == "deliver" and args.preview)
 
@@ -144,12 +149,14 @@ def _dispatch(args, product, cwd, store, operation):
         location = path(args.root) or cwd
         if not args.manifest:
             return onboarding.audit(location)
+        if args.preview_update:
+            return onboarding.preview_update(location, path(args.manifest), store)
         return onboarding.setup(location, path(args.manifest), store, args.confirm,
-                                suite_files={repo: path(value) for repo, value in _pairs(args.suite).items()},
-                                replace_instructions=args.replace_claude, run_suites=args.run_suites,
-                                migrate_manifest=args.migrate_manifest)
+                                run_suites=args.run_suites, update=args.update, expected=args.expected,
+                                update_token=args.update_token,
+                                operation_id=operation["id"] if operation else None)
     if command == "specs":
-        return specs.run(product, store, operation, args.module, source=path(args.file), name=args.name,
+        return specs.run(product, store, operation, args.spec_module, source=path(args.file), name=args.name,
                          points_file=path(args.points), close=args.close,
                          map_file=path(args.map), references=[path(value) for value in args.reference])
     if command in {"propose", "review"}:
@@ -158,13 +165,18 @@ def _dispatch(args, product, cwd, store, operation):
                                  freeze=args.freeze, review=command == "review",
                                  reason=args.reason)
     if command in {"plan", "implement", "finding"}:
-        with store.lock(f"{product.key}/task/{args.proposal}/{args.task}/{args.repo}", wait=False):
+        repository = product.resolve_repo(args.repo)
+        shared_task = f"task/{git.common(repository.path)}/{args.proposal}/{args.task}"
+        with store.lock(f"{product.key}/task/{args.proposal}/{args.task}/{args.repo}", wait=False), \
+                suite_resource_lock(shared_task):
             if command == "plan":
                 return tasks.plan(product, store, operation, args.proposal, args.task, args.repo,
                                   file=path(args.file), close=args.close)
             if command == "implement":
                 return tasks.implement(product, store, operation, args.proposal, args.task, args.repo,
-                                       retry=args.retry, selected_phase=args.phase)
+                                       retry=args.retry, selected_phase=args.phase,
+                                       new_verification=args.new_verification,
+                                       manual_parts=_list(path(args.manual), "manual"))
             return tasks.finding(product, store, args.proposal, args.task, args.repo, summary=args.summary,
                                  evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()),
                                  phase=args.phase)
@@ -173,8 +185,8 @@ def _dispatch(args, product, cwd, store, operation):
     if command == "deliver":
         return deliver.deliver(product, store, args.release, args.proposals, requested=_pairs(args.candidate),
                                preview=args.preview, retry=args.retry, manual=_list(path(args.manual), "manual"),
-                               exceptions=_list(path(args.exceptions), "exceptions"),
-                               reversals=_list(path(args.reversals), "reversals"))
+                               exceptions=_list(path(args.exceptions), "exceptions"), confirmation=args.confirm,
+                               close_confirmation=args.confirm_close)
     if command == "status":
         return queries.status(product, store, args.proposal, args.task, args.repo, next_only=args.next)
     if command == "validate":
@@ -190,7 +202,8 @@ def _run(parser, args, argv, store):
             return {**record["result"], "operation": record["id"]}
         resumed = parser.parse_args(record["args"])
         cwd = Path(record["cwd"])
-        product = workspace.load(Path(record["product"])) if record["product"] and resumed.command != "setup" else None
+        product = (workspace.discover(cwd, store, explicit=Path(record["product"]))
+                   if record["product"] and resumed.command != "setup" else None)
         if product:
             workspace.require_external_state(product, store)
         with store.lock(f"operation/{record['id']}", wait=False):
@@ -211,6 +224,10 @@ def _run(parser, args, argv, store):
                 store.save_operation(record)
             if args.retry and resumed.command in {"implement", "deliver"}:
                 resumed.retry = True
+            if args.manual is not None:
+                if resumed.command not in {"implement", "deliver"}:
+                    raise Invalid("Manual results apply only to implementation or delivery")
+                resumed.manual = args.manual.resolve()
             return _operation(resumed, product, cwd, store, record)
     product = None if args.command == "setup" else workspace.discover(cwd, store, explicit=args.root)
     if product:
@@ -218,7 +235,8 @@ def _run(parser, args, argv, store):
     if _read_only(args):
         return _dispatch(args, product, cwd, store, None)
     root = product.root if product else (cwd / args.root).resolve() if args.root else cwd
-    operation = store.start(args.command, argv, cwd, root)
+    with store.lock(f"{digest(str(root))[:24]}/ops-registry"):
+        operation = store.start(args.command, argv, cwd, root)
     with store.lock(f"operation/{operation}", wait=False):
         return _operation(args, product, cwd, store, store.operation(operation))
 
@@ -262,11 +280,17 @@ def _print(result, command, structured):
         return
     if "recommended" in result and "tasks" in result:
         print(f"Product: {result['product']}")
+        harness = result.get("harness") or {}
+        recorded, executed = harness.get("recorded"), harness.get("executed")
+        if recorded and executed and recorded.get("version") != executed.get("version"):
+            print(f"Harness: recorded {recorded.get('version')}, running {executed.get('version')} (informational)")
+        if executed and executed.get("local_changes"):
+            print("Harness: local unpublished changes (informational)")
         for row in result["tasks"]:
             print(f"{row['proposal']}/{row['task']}/{row['repo']}: {row['state']}")
             for blocker in row["blockers"]:
                 print(f"  {blocker['actor']}: {blocker['message']}")
-        for name, module in result["modules"].items():
+        for name, module in result["spec_modules"].items():
             print(f"Module {name}: {module['state']}")
         if result["recommended"]:
             print(f"Next: {result['recommended']['command']} ({result['recommended']['reason']})")

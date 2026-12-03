@@ -1,0 +1,80 @@
+# Confirmaciones, integración y procedencia: resultados
+
+**Alcance y estado.** Comprobación local de este bloque, 2026-12-02. HEAD del harness `4f98dad8792fb3d9049aa3617e62cdd5d85ba5e8`; árbol con numerosos cambios previos sin confirmar, incluidos código y tests: los resultados corresponden a ese árbol, no exclusivamente al commit. No se consultaron productos reales ni se modificaron código de producción o plan. Los repos Git, datos, actores y resultados de los tests son sintéticos y se crean en `TemporaryDirectory`; no son aprobaciones humanas. Los SHA de fixture dependen de cada ejecución.
+
+## Contraste de aserciones y ejecución
+
+Se inspeccionaron las aserciones antes de elegir reproducciones. Comando sobre el árbol actual:
+
+```sh
+.venv/bin/python -m unittest -v \
+  tests.test_workflow.WorkflowTests.test_empty_product_to_delivery_with_external_manual_verification \
+  tests.test_workflow.WorkflowTests.test_dependency_can_develop_before_ordered_integration \
+  tests.test_workflow.WorkflowTests.test_delivery_rejects_a_task_without_its_own_integration_approval \
+  tests.test_delivery_history
+```
+
+Resultado: **OK**, 6 tests en 139,189 s (incluidos los tres tests de historial).
+
+- `test_empty_product_to_delivery_with_external_manual_verification`: solicita aprobación de integración, avanza el destino y espera salida 3 con el token anterior; después obtiene aprobación nueva e integra. No comprueba expresamente el SHA del destino tras el rechazo ni la causa del rechazo. Confirma A con un manual pendiente, confirma que una nota ajena mantiene token y confirmación, cambia la definición efectiva de suite, comprueba selección presentada B separada de A confirmada, rechaza token anterior y bloquea ejecución y reanudación sin confirmar B. Un segundo cambio durante cierre vuelve a requerir confirmación; con la selección final confirmada publica. La reanudación de B se hace en el mismo proceso de test, no demuestra otra sesión independiente.
+- `test_dependency_can_develop_before_ordered_integration`: permite desarrollar T02 tras implementar T01, bloquea T02 antes de integrar la dependencia y bloquea integrar T01 cuando su origen incluye historial no aprobado de T02, comprobando que el destino no avanzó. Una fusión externa de T01 no basta como aprobación; después se aprueban T01 y T02 por separado y se entrega. Esto no demuestra todas las variantes de dependencia modificada o procedencia insuficiente.
+- `test_delivery_rejects_a_task_without_its_own_integration_approval`: tras aprobar T01 y fusionar T02 externamente, delivery rechaza por falta de aprobación aplicable de T02; obtenerla permite la vista previa. No equivale por sí solo a demostrar el rechazo de toda aportación distinta de una dependencia aprobada.
+- `test_delivery_history`: `_candidate_plans` bloquea trabajo excluido transportado mediante cherry-pick o diff reescrito; acepta una base anterior limpia. Bloquea historial excluido revertido y plan posteriormente retirado, y también una referencia de procedencia cuyo plan falta con diagnóstico `insufficient provenance`. Con un mapa sintético de entrega anterior acepta el candidato histórico; trabajo nuevo posterior de la misma identidad vuelve a bloquear. Estas son pruebas de función interna: el mapa se suministra directamente, sin demostrar la lectura de un release publicado ni una delivery completa. No cubren una task cancelada de extremo a extremo.
+
+## Reproducciones adicionales
+
+Se copió `tests/test_workflow.py` a `/private/tmp/dsdd_approval_repro.py` y se añadieron solo aserciones al test `test_empty_product_to_delivery_with_external_manual_verification`. El fixture original inicializa tres repos Git nuevos y estado independiente. Se ejecutó:
+
+```sh
+PYTHONPATH=src:/private/tmp .venv/bin/python -m unittest -v \
+  dsdd_approval_repro.WorkflowTests.test_empty_product_to_delivery_with_external_manual_verification
+```
+
+Resultado: **OK**, 1 test, 69,080 s. Para reproducir las dos inserciones en una copia temporal, después de `approval = self.approval("server")`: guardar el HEAD del primer worktree y del destino server; crear y confirmar `source-touch` en ese worktree; llamar a `integrate first T01 server --approve <approval>` esperando salida 3 y comprobar que el HEAD de destino sigue igual; restaurar el worktree al HEAD guardado. Después de la primera vista previa de `initial`, ejecutar `deliver initial --propose first` sin `--confirm`, comprobar el bloqueo de confirmación y que HEAD de docs sigue igual; reanudar la operación sin confirmar y comprobar ambos de nuevo. El resto del test continúa sin cambios.
+
+- **Origen avanzado:** origen `eb91729b3ffd0bd9ec9a85b9946a4b16f6643a23` → `49dcb33eed51e4e4345880643ba6bf5631f1f009`, destino conservado en `555899ddbcfcf2767d7f9de21116a56589f5064a`. Se observó `Task source has changed since local verification`. La precondición de verificación bloqueó antes de demostrar que el token, por sí mismo, se invalida al cambiar origen; no se puede atribuir el rechazo a esa comprobación.
+- **Preview sin confirmar:** docs permaneció en `7f862a7f865cbba1adb615f1003efdd54b8f7ae5` tanto tras ejecución como reanudación. Ambas mostraron `Delivery selection requires explicit confirmation before publication` y `CORE-001/device: pending`. El bloqueo de confirmación fue explícito, aunque existía simultáneamente otro bloqueo. La vista previa existente verifica que no hay attempt inicial y que HEAD no avanza; no compara exhaustivamente índices y árboles de todos los repos.
+
+## Límites y pendientes
+
+Falta aislar la invalidación del token al cambiar origen con verificación local nuevamente aplicable, y verificar expresamente ref y diagnóstico tras cambiar destino. Faltan una variante en que la dependiente incorpore una versión diferente o no acreditable de una dependencia ya integrada, y una integración que transforme el commit con correspondencia probada. Tampoco se verificaron aquí cambios individuales de candidato, revisión, conjunto de puntos, actor, adición o retirada de suite; una nota ajena y cambios de definición son solo ejemplos. Falta repetir A confirmada/B presentada desde otro proceso independiente y comprobar aprobación de B sin otras precondiciones pendientes. El historial de entrega anterior necesita un release real **de fixture** leído por el flujo completo, combinado con trabajo nuevo; quedan pendientes la cancelación completa, y las variantes sin procedencia más allá de la referencia huérfana probada. No se deduce un defecto de estas lagunas. Las pruebas de concurrencia y sus límites constan por separado en `docs/history/delivery-concurrency-results.md`.
+
+## D06: release publicada y trabajo excluido posterior
+
+Ejecución aislada el 2026-12-02 (hora local). HEAD del harness `4f98dad8792fb3d9049aa3617e62cdd5d85ba5e8`; se conservaron los numerosos cambios previos sin commit, incluidos archivos nuevos. `git diff --binary | shasum -a 256` dio `2052405b8746d014559450c0c6956a97d8c2de1b38d6f6b3a2e9e51a95c259e8` antes de esta anotación; no cubre archivos sin seguimiento, entre ellos este documento y el constructor. SHA-256 de `src/dsdd/deliver.py`: `ebac668355458aa7d10e81ab092035f1a2c1431b48c91aaebadf429cf87fa`; de `fixtures/delivery-concurrency/build.py`: `4e297ce57a09bfaf955b666b775fd50e572fc972cb233b8b04f0aa9723f12629`; de `tests/test_workflow.py`: `aca2903ec9669059caf4d7771cd92de4e70882badbadf144120c4ce6d30ea3c5`. Modelo y razonamiento efectivos no son visibles; se solicitaron económico y bajo. No se consultaron productos reales ni se cambió código de producción o el plan.
+
+**Construcción y comandos.** Se reutilizó el constructor y sus aprobaciones de integración, confirmaciones, suites y evidencia descritas en `docs/history/delivery-concurrency-fixture.md`, sin desactivar controles. Se ejecutó:
+
+```sh
+fixture_dir=$(mktemp -d /tmp/dsdd-d06.XXXXXX)
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src .venv/bin/python fixtures/delivery-concurrency/build.py "$fixture_dir"
+# Los dos controladores temporales ejecutados fueron:
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src .venv/bin/python /tmp/dsdd-d06-run.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src .venv/bin/python /tmp/dsdd-d06-negative.py
+```
+
+En esta ejecución el directorio fue `/tmp/dsdd-d06.O0ocCw`; los controladores, JSON, entradas manuales y log permanecen temporalmente en `/tmp` y no son artefactos permanentes. El primero invocó `scripts/workflow.py --root "$fixture_dir/docs" --state-dir "$fixture_dir/state" --json` para: `deliver alpha-release --propose alpha` con los dos candidatos alpha y `--manual alpha-manual.yaml`; `deliver beta-release --propose beta` con las dos puntas conjuntas y `--preview`; y la misma delivery beta con `--confirm <token presentado>` y `--manual combined-manual.yaml`. El archivo combinado aportó explícitamente resultados sintéticos `passed` para `ALPHA-001/manual` y `BETA-001/manual`, instancia `Synthetic display`. Se inspeccionó el registro con `git show HEAD:release/alpha-release/release.yaml`. Las identidades, respuestas de roles y verificaciones manuales son sintéticas, no aprobaciones humanas.
+
+**Resultado positivo.** Alpha terminó con salida 0 y `delivered`, publicando en specs `dbe0cecec475b8dce2165b29ae42103b3b9123d7` el registro `release/alpha-release/release.yaml`, con proposal alpha y candidatos server `3462770cf179bdcb8498b905b509f1bb920762ba` y client `d47b854c49a43c4d324d65c5bb218f9a6216a013`. La preview de beta usó como configuración ese commit de specs y candidatos conjuntos server `115463119c8f916b097904e3e906f511b746a518`, client `d209b88f109579d487249f197d979e2ef3f7096a`, que contienen la historia alpha, y no bloqueó por D06. La selección cambió a cuatro puntos y requirió confirmación nueva; la preview todavía tenía suites y puntos pendientes. Con el token presentado, nueva evidencia manual sintética y nuevas ejecuciones de las suites, beta terminó con salida 0 y `delivered` en `46c144d9ab558fbc80923be58ad1b09bcecc4c72`. Por inspección, `prepare` lee los release records `delivered` del commit de specs y pasa sus candidatos a la comprobación histórica; el flujo observado usó ese commit y publicó ambas releases. No se instrumentó la lectura ni se ejecutó una comparación contrafactual quitando el registro.
+
+**Control negativo independiente.** Desde la punta conjunta de server se creó en un worktree temporal el commit `c6525d8a8749329728ab80fdb977aef1352245fa`, que añade `excluded.py` y `docs/plans/excluded/T01/plan.yaml` con `state: implemented`. Una primera preview usando ese commit fuera de la rama de integración salió 3 por `candidate is outside its local integration history`, antes de D06. Para aislar D06, el segundo controlador situó temporalmente los repos sintéticos en el commit de specs de alpha y en ese commit como punta de integración server; invocó `deliver d06-negative --propose beta --candidate server=<commit excluido> --candidate client=<punta conjunta> --preview`. Salió 3 con `server: candidate history contains excluded or cancelled work excluded/T01`; verificó que HEAD de specs seguía en el commit de alpha y restauró en `finally` las puntas anteriores de ambos repos. El control es una preview con plan sintético nuevo, no una task implementada mediante el recorrido completo ni una cancelación; no acredita por sí solo las variantes revertida o con plan eliminado. Las pruebas internas previas y sus límites siguen descritos arriba. El resultado positivo y este control negativo son ejecuciones separadas sobre el mismo fixture, con la segunda situada en el estado posterior a alpha.
+
+## Dependencias: controles en ambos sentidos
+
+El 2026-12-02 se repitió el flujo real del test `test_dependency_can_develop_before_ordered_integration`, instrumentado en una copia temporal, con el mismo HEAD y árbol modificado descritos arriba. Se revisaron §5 del plan, el modelo y las aserciones citadas en este documento y en `finding-dependencies-results.md`. El fixture crea repos y estado temporales; actor, agentes y aprobaciones son sintéticos. No se consultaron productos reales ni se cambió producción o plan. Modelo y esfuerzo efectivos no son visibles.
+
+```sh
+python3 /private/tmp/dsdd_dep_instrument.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:/private/tmp .venv/bin/python -m unittest -v \
+  dsdd_dep_repro.WorkflowTests.test_dependency_can_develop_before_ordered_integration
+```
+
+La copia `/private/tmp/dsdd_dep_repro.py`, su generador y `/private/tmp/dsdd-dep-output.txt` contienen la instrumentación y salida mientras existan. Resultado: **OK**, 1 test, 50,227 s. El test usa setup, proposal congelada, planes, implementación, solicitudes y aprobaciones de integración, preview y delivery; no se desactivaron los controles D01 o D06. La delivery final pasó el punto automatizado. La preview y confirmación de D01 pertenecen al flujo normal; este experimento no modifica la selección confirmada ni intenta introducir trabajo excluido para probar D06, cuyos controles y límites se documentan arriba.
+
+- Con T01 y T02 implementadas, `main` era `740e429e84a314500613081b897185a6f3d41ae9`, `dsdd/split/T01` era `ae4bcc4fda91e06aca1e8dd2972861b71c36fae4` y `dsdd/split/T02` era `a8308c2c45360cf2028b1e73dcc0f1d103071a2f`. Integrar T02 antes de aprobar T01 devolvió salida 3, `T01 must be integrated into server`. No se emitió aprobación para T02 en ese estado.
+- Se adelantó el origen T01 hasta T02 mediante fast-forward. Integrar T01 devolvió salida 3, `Integration would introduce unapproved task history: refs/heads/dsdd/split/T02`; `main` permaneció en `740e429e84a314500613081b897185a6f3d41ae9`. Se restauró el origen T01. Esto prueba el caso de historia alcanzable, no todas las formas de transportar sus aportaciones.
+- Una fusión Git externa de T01 produjo el destino distinto `51df15b33013eda31ef12f243373b041e06fbcac`; por sí sola no hizo que la dependencia constara integrada. Se solicitó y aplicó la aprobación sintética `f5de95116199d73bfb9dcd207d4e464190b6c9b6f73c77fb6c8372ae95dcad4e`, ligada a origen `ae4bcc4fda91e06aca1e8dd2972861b71c36fae4` y destino `51df15b33013eda31ef12f243373b041e06fbcac`. El candidato aprobado fue ese mismo destino, distinto del origen: la fusión que lo creó fue externa y anterior a la aprobación; no demuestra una transformación nueva durante la llamada de integración.
+- Para T02 se obtuvo el token `4904d0f432e705a3f4fbfec6f6e9bfbd73c510a4a27c205e6f08ea69e03976a6`, con origen `a8308c2c45360cf2028b1e73dcc0f1d103071a2f` y destino `51df15b33013eda31ef12f243373b041e06fbcac`. Cambiar `service.py` en destino creó `0dd2deafc9578682523b6461be7c09696ea670ea`; aplicar el token devolvió salida 3, `integrated dependency differs from the incorporated version`, y dejó `main` en ese commit. La comprobación de equivalencia bloqueó antes de aislar la comprobación del token.
+- Tras restaurar el destino, un commit ajeno `d23d31f59cc73c929d647b4ec5e915012dc2d618` cambió solo el destino. El mismo token produjo salida 3, `The approval does not match the current source and destination commits`, y `main` siguió en `d23d31f59cc73c929d647b4ec5e915012dc2d618`. Tras restaurar `51df15b33013eda31ef12f243373b041e06fbcac`, el mismo token integró T02 en `d3ba0e17e6402d3f758a284e737c0a8a3131ee7e`; los archivos presentados eran el plan de T02 y `extra.py`. La aprobación propia de T02 fue separada de la de T01.
+
+Las puntas de ramas se capturaron como se indica; no se enumeraron antes y después todas las refs de procedencia y aprobación ni se conservaron los repos efímeros. El control de origen avanzado descrito anteriormente en este documento quedó bloqueado por verificación local antes de aislar el token. La procedencia insuficiente se ha probado en `test_delivery_history` a nivel de función, no en esta integración de dependencias: falta una reproducción de flujo completo con la procedencia incorporada insuficiente y precondiciones anteriores satisfechas. Tampoco se probó una dependencia modificada en el origen de T02 con evidencia local válida, ni una integración que cree por sí misma un commit diferente de su origen. Estos límites impiden afirmar cobertura completa o atribuir una causa no observada.

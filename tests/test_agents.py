@@ -48,3 +48,17 @@ class SkillExchangeTests(unittest.TestCase):
             agents.completed(response, self.operation, "plan-verifier")
         self.assertEqual(self.operation["pending"]["id"], "contract")
         self.assertEqual(self.operation["pending"]["fingerprint"], "stable")
+
+    def test_request_reuses_response_only_for_same_applicable_inputs(self):
+        with self.assertRaises(agents.ReviewRequired) as waiting:
+            agents.invoke(self.store, self.operation, "implement", {"revision": "one", "scope": "same"},
+                          self.root, fingerprint_inputs={"scope": "same"})
+        result = self.root / "result.json"
+        result.write_text(json.dumps({"request": waiting.exception.request["id"], **COMPLETE}))
+        agents.submit(self.store, self.operation, result)
+        response = agents.invoke(self.store, self.operation, "implement", {"revision": "two", "scope": "same"},
+                                 self.root, fingerprint_inputs={"scope": "same"})
+        self.assertEqual(response, COMPLETE)
+        with self.assertRaises(agents.ReviewRequired):
+            agents.invoke(self.store, self.operation, "implement", {"revision": "two", "scope": "changed"},
+                          self.root, fingerprint_inputs={"scope": "changed"})

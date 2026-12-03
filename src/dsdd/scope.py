@@ -23,8 +23,9 @@ def check(root: Path, name: str, paths) -> Diagnostic | None:
 
 def changed(root: Path) -> set[str]:
     tracked = git.text(git.run(root, "diff", "--name-only", "--no-renames", "-z", "HEAD", "--"))
+    staged = git.text(git.run(root, "diff", "--cached", "--name-only", "--no-renames", "-z", "--"))
     other = git.text(git.run(root, "ls-files", "--others", "--exclude-standard", "-z"))
-    return set(filter(None, tracked.split("\0") + other.split("\0")))
+    return set(filter(None, tracked.split("\0") + staged.split("\0") + other.split("\0")))
 
 
 def diagnostics(root: Path, paths) -> list[Diagnostic]:

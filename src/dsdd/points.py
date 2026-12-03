@@ -27,7 +27,6 @@ class Point:
     participants: tuple[str, ...]
     links: tuple[Link, ...]
     contract: str | None = None
-    interaction: str | None = None
 
     @property
     def key(self):
@@ -40,7 +39,7 @@ def from_mapping(data, label="verification points") -> dict[str, Point]:
         if not isinstance(entry, dict):
             raise Invalid(f"{label}: expected point mappings")
         unknown = set(entry) - {"case", "id", "mode", "platform", "steps", "expected",
-                                "participants", "tests", "contract", "interaction"}
+                                "participants", "tests", "contract"}
         if unknown:
             raise Invalid(f"{label}: unsupported point fields: {', '.join(sorted(map(str, unknown)))}")
         case = identifier(entry.get("case"), "case ID", ID)
@@ -53,23 +52,23 @@ def from_mapping(data, label="verification points") -> dict[str, Point]:
         for link in sequence(entry.get("tests", []), "test links"):
             if not isinstance(link, dict):
                 raise Invalid("Expected test link mapping")
+            if "classname" not in link or not isinstance(link["classname"], str):
+                raise Invalid(f"{case}/{point}: test link must declare classname")
             links.append(Link(identifier(link.get("repo"), "link repo"), identifier(link.get("suite"), "link suite"),
-                              str(link.get("classname", "")), string(link.get("name"), "JUnit name")))
+                              link["classname"], string(link.get("name"), "JUnit name")))
         contract = entry.get("contract")
-        interaction = entry.get("interaction")
         if mode == "automated":
             if not links or len(set(links)) != len(links):
                 raise Invalid(f"{case}/{point}: declare unique automated tests")
             if set(participants) != {link.repo for link in links}:
                 raise Invalid(f"{case}/{point}: each participant needs a test")
-            if len(participants) > 1 and not (contract and interaction):
-                raise Invalid(f"{case}/{point}: shared verification needs a contract interaction")
+            if len(participants) > 1 and not contract:
+                raise Invalid(f"{case}/{point}: shared verification needs a contract")
         elif links:
             raise Invalid(f"{case}/{point}: manual verification cannot link automated tests")
         item = Point(case, point, mode, string(entry.get("platform"), "verification platform"),
                      string(entry.get("steps"), "verification steps"), string(entry.get("expected"), "expected result"),
-                     participants, tuple(links), identifier(contract, "contract") if contract else None,
-                     string(interaction, "contract interaction") if interaction else None)
+                     participants, tuple(links), identifier(contract, "contract") if contract else None)
         if item.key in result:
             raise Invalid(f"Duplicate point {item.key}")
         result[item.key] = item
@@ -80,14 +79,17 @@ def mappings(points: list[Point] | tuple[Point, ...]) -> list[dict]:
     return [
         {"case": p.case, "id": p.point, "mode": p.mode, "platform": p.platform, "steps": p.steps,
          "expected": p.expected, "participants": list(p.participants),
-         "tests": [vars(link) for link in p.links], **({"contract": p.contract} if p.contract else {}),
-         **({"interaction": p.interaction} if p.interaction else {})}
+         "tests": [vars(link) for link in p.links], **({"contract": p.contract} if p.contract else {})}
         for p in points
     ]
 
 
 def point_signature(point: Point, candidates: dict, contract: dict | None) -> str:
     return digest([mappings([point]), {repo: candidates[repo] for repo in point.participants}, contract])
+
+
+def suite_point_signature(point: Point, repo: str, candidates: dict, contract: dict | None) -> str:
+    return digest([mappings([point]), candidates[repo], contract])
 
 
 def JUnit_name(name: str) -> str:
@@ -107,7 +109,7 @@ def evaluate(point: Point, attempts: dict, manual: dict, *, local_repo: str | No
     results = []
     for link in links:
         evidence = attempt_for(attempts, point, link)
-        tests = [] if not evidence or not evidence["complete"] else [
+        tests = [] if not evidence or not evidence["complete"] or evidence.get("duplicate_tests") else [
             test["status"] for test in evidence["tests"]
             if test["classname"] == link.classname and JUnit_name(test["name"]) == JUnit_name(link.name)
         ]

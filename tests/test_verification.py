@@ -4,7 +4,7 @@ import unittest
 
 from dsdd import contracts, git
 from dsdd.errors import Blocked
-from dsdd.points import Link, Point, evaluate
+from dsdd.points import Link, Point, evaluate, from_mapping, point_signature, suite_point_signature
 from dsdd.storage import digest
 from dsdd.workspace import Product, Repo
 
@@ -47,7 +47,7 @@ class VerificationTests(unittest.TestCase):
         links = (Link("server", "default", "Server", "test_contract"),
                  Link("client", "default", "Client", "test_contract"))
         point = Point("CORE-001", "contract", "automated", "API", "Use the interaction",
-                      "The agreed result appears", ("server", "client"), links, "health", "ready")
+                      "The agreed result appears", ("server", "client"), links, "health")
         attempts = {}
         for link in links:
             self.assertEqual(evaluate(point, attempts, {}), "pending")
@@ -59,3 +59,29 @@ class VerificationTests(unittest.TestCase):
         self.assertEqual(evaluate(point, attempts, {}), "pending")
         attempts[("server", "default")]["tests"][0]["status"] = "failed"
         self.assertEqual(evaluate(point, attempts, {}), "failed")
+
+    def test_shared_contract_needs_independent_links_without_interaction_field(self):
+        value = {"case": "CORE-001", "id": "contract", "mode": "automated", "platform": "API",
+                 "steps": "Check", "expected": "Ready", "participants": ["server", "client"],
+                 "contract": "health", "tests": [
+                     {"repo": repo, "suite": "default", "classname": "Contract", "name": "test_contract"}
+                     for repo in ("server", "client")]}
+        point = from_mapping([value])["CORE-001/contract"]
+        self.assertEqual(len(point.links), 2)
+        value["tests"].pop()
+        from dsdd.errors import Invalid
+        with self.assertRaisesRegex(Invalid, "each participant"):
+            from_mapping([value])
+        value["tests"].append({"repo": "client", "suite": "default", "name": "test_contract"})
+        with self.assertRaisesRegex(Invalid, "declare classname"):
+            from_mapping([value])
+
+    def test_participant_suite_does_not_depend_on_other_candidate(self):
+        links = (Link("server", "default", "C", "test"), Link("client", "default", "C", "test"))
+        point = Point("CORE-001", "shared", "automated", "API", "Check", "Ready",
+                      ("server", "client"), links, "health")
+        before = {"server": "server-sha", "client": "old-client"}
+        after = {"server": "server-sha", "client": "new-client"}
+        self.assertEqual(suite_point_signature(point, "server", before, {}),
+                         suite_point_signature(point, "server", after, {}))
+        self.assertNotEqual(point_signature(point, before, {}), point_signature(point, after, {}))

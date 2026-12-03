@@ -26,7 +26,7 @@ SECTIONS = {3: "Domain concepts", 4: "Functional requirements", 5: "Non-function
 class Item:
     id: str
     title: str
-    module: str
+    spec_module: str
     kind: str
     section: int
     parent: str | None
@@ -41,7 +41,7 @@ class Item:
 
 @dataclass(frozen=True)
 class Document:
-    module: str
+    spec_module: str
     text: str
     items: tuple[Item, ...]
     obsolete: frozenset[str]
@@ -144,7 +144,7 @@ class Catalog:
             self.diagnostics.extend(doc.diagnostics)
             for item in doc.items:
                 if item.id in self.items or item.id in self.retired:
-                    self.diagnostics.append(Diagnostic("duplicate-id", f"ID is already reserved: {item.id}", doc.module))
+                    self.diagnostics.append(Diagnostic("duplicate-id", f"ID is already reserved: {item.id}", doc.spec_module))
                 self.items.setdefault(item.id, item)
 
     @classmethod
@@ -182,7 +182,7 @@ class Effect:
             return "new"
         if self.after is None:
             return "removed"
-        if (self.before.module, self.before.parent) != (self.after.module, self.after.parent):
+        if (self.before.spec_module, self.before.parent) != (self.after.spec_module, self.after.parent):
             return "moved"
         return "modified"
 
@@ -212,15 +212,15 @@ def effects(catalog: Catalog, deltas: list[Document]) -> dict[str, Effect]:
             fields = {**base_fields, **{key: value for key, value in patch.parts.items() if key not in meta}}
             destination = value_of(patch, "Destination")
             if mark == "moved":
-                if value_of(patch, "Origin") != previous.module or not re.fullmatch(PREFIX, destination):
+                if value_of(patch, "Origin") != previous.spec_module or not re.fullmatch(PREFIX, destination):
                     raise Invalid(f"{patch.id}: move requires its original and destination module")
             else:
-                destination = previous.module if previous else patch.module
+                destination = previous.spec_module if previous else patch.spec_module
             parent = value_of(patch, "Requirement") or (previous.parent if previous else patch.parent)
             section = 5 if value_of(patch, "Kind") == "Non-functional" else (
                 previous.section if previous else patch.section
             )
-            after = replace(patch, module=destination, parent=parent, section=section, parts=fields)
+            after = replace(patch, spec_module=destination, parent=parent, section=section, parts=fields)
             planned[patch.id] = Effect(previous, after)
 
     for item in catalog.items.values():
@@ -235,7 +235,7 @@ def effects(catalog: Catalog, deltas: list[Document]) -> dict[str, Effect]:
                 raise Blocked(f"{item.id} changes while its requirement {item.parent} is removed")
             planned[item.id] = Effect(item, None)
         elif parent.operation == "moved" and child is None:
-            planned[item.id] = Effect(item, replace(item, module=parent.after.module, section=parent.after.section))
+            planned[item.id] = Effect(item, replace(item, spec_module=parent.after.spec_module, section=parent.after.section))
 
     for item_id, effect in list(planned.items()):
         item = effect.after
@@ -245,9 +245,9 @@ def effects(catalog: Catalog, deltas: list[Document]) -> dict[str, Effect]:
             parent = planned[item.parent].after if item.parent in planned else catalog.items.get(item.parent)
             if not parent or parent.kind != "requirement":
                 raise Blocked(f"{item_id}: requirement {item.parent} does not exist after the delta")
-            if effect.operation == "moved" and parent.module != item.module:
-                raise Blocked(f"{item_id}: destination requirement is outside {item.module}")
-            item = replace(item, module=parent.module, section=parent.section)
+            if effect.operation == "moved" and parent.spec_module != item.spec_module:
+                raise Blocked(f"{item_id}: destination requirement is outside {item.spec_module}")
+            item = replace(item, spec_module=parent.spec_module, section=parent.section)
             planned[item_id] = Effect(effect.before, item)
         diagnostics = item_diagnostics(item, item_id)
         if diagnostics:
@@ -290,7 +290,7 @@ def _append_section(text: str, number: int, entry: str, *, initial="") -> str:
 
 
 def materialize(catalog: Catalog, changes: dict[str, Effect], release: str) -> dict[str, str]:
-    touched = {item.module for e in changes.values() for item in (e.before, e.after) if item}
+    touched = {item.spec_module for e in changes.values() for item in (e.before, e.after) if item}
     out = {}
     for module in sorted(touched):
         doc = catalog.documents.get(module)
@@ -306,13 +306,13 @@ def materialize(catalog: Catalog, changes: dict[str, Effect], release: str) -> d
             else:
                 del lines[previous.line - 1:_end(lines, previous.line)]
         source = "".join(lines)
-        arrivals = [e.after for e in changes.values() if e.after and e.after.module == module and e.operation != "modified"]
+        arrivals = [e.after for e in changes.values() if e.after and e.after.spec_module == module and e.operation != "modified"]
         for item in sorted(arrivals, key=lambda x: (x.kind == "case", x.section, x.id)):
             source = _insert(source, item, module)
         for e in changes.values():
-            if e.before and not e.after and e.before.module == module:
+            if e.before and not e.after and e.before.spec_module == module:
                 source = _append_section(source, 10, f"- {e.id} · {e.before.title} · obsolete {release}")
-        ids = sorted(e.id for e in changes.values() if any(item and item.module == module for item in (e.before, e.after)))
+        ids = sorted(e.id for e in changes.values() if any(item and item.spec_module == module for item in (e.before, e.after)))
         source = _append_section(source, 11, f"| {release} | {release} | Delivery | {', '.join(ids)} |",
                                  initial="| Date | Source | Change | IDs |\n| --- | --- | --- | --- |\n")
         out[f"specs/{module}.md"] = source.rstrip() + "\n"

@@ -46,3 +46,22 @@ class ShowTests(unittest.TestCase):
                 "items": {item.id: digest(item.render()) for item in before.items}}
         after = parse(SPEC.replace("shows the report", "shows the saved report"), "CORE.md")
         self.assertEqual(_review_scope(after, {}, past), ({"CORE-001", "CORE-R01"}, {"CORE-R02"}))
+
+    def test_large_catalog_revalidates_only_changed_case_and_requirement(self):
+        sections = ["# CORE — Core\n\n## 4. Functional requirements\n"]
+        number = 1
+        for requirement in range(1, 51):
+            sections.append(f"### CORE-R{requirement:02} · Requirement\n- **Statement:** Behavior.\n")
+            for _ in range(15):
+                sections.append(f"#### CORE-{number:03} · Case\n- **Type:** Success\n"
+                                "- **Given** a condition\n- **When** an action\n- **Then** result\n"
+                                "- **Verification:** API: Manual\n")
+                number += 1
+        source = "\n".join(sections)
+        before = parse(source, "CORE.md")
+        past = {"context": {}, "verified": [item.id for item in before.items],
+                "items": {item.id: digest(item.render()) for item in before.items}}
+        after = parse(source.replace("#### CORE-001 · Case", "#### CORE-001 · Changed case"), "CORE.md")
+        selected, retained = _review_scope(after, {}, past)
+        self.assertEqual(selected, {"CORE-001", "CORE-R01"})
+        self.assertEqual(len(retained), len(before.items) - 2)

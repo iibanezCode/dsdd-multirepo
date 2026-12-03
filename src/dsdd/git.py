@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import os
+import json
 import re
 import subprocess
 
 from .errors import Blocked, Invalid
-from .storage import relative_path
+from .storage import atomic, digest, relative_path
 
 
 def run(path: Path, *args: str, data=None, check=True) -> subprocess.CompletedProcess:
@@ -149,8 +150,40 @@ def merge_candidate(path: Path, destination: str, source: str, message: str) -> 
     return text(run(path, "commit-tree", tree, "-p", destination, "-p", source, "-m", message))
 
 
+@contextmanager
+def hold_ref(path: Path, ref: str, expected: str):
+    """Keep a verified reference locked while another repository is updated."""
+    with subprocess.Popen(["git", "-C", str(path), "update-ref", "--stdin"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True) as process:
+        def reply(line):
+            process.stdin.write(line + "\n")
+            process.stdin.flush()
+            if process.stdout.readline().strip() != line + ": ok":
+                raise Blocked(process.stderr.read().strip() or f"Git reference transaction failed: {line}")
+        try:
+            reply("start")
+            process.stdin.write(f"verify {ref} {expected}\n")
+            reply("prepare")
+            yield
+            reply("commit")
+        finally:
+            process.stdin.close()
+
+
 def publish(path: Path, branch: str, expected: str, new: str, verify: dict[str, str] | None = None):
     """Update an integration ref and keep its active checkout in sync."""
+    marker = common(path) / "dsdd-publication" / (digest(branch) + ".json")
+    if marker.is_file():
+        try:
+            previous = json.loads(marker.read_text())
+        except (ValueError, OSError) as error:
+            raise Blocked(f"Unreadable pending publication at {marker}: {error}") from error
+        if resolve(path, branch, required=False) == previous.get("new"):
+            marker.unlink()
+        else:
+            raise Blocked(f"Interrupted publication requires inspection at {marker}; "
+                          f"branch={previous.get('branch')} old={previous.get('old')} new={previous.get('new')}")
     active = next((tree.path for tree in worktrees(path) if tree.branch == branch), None)
     command = ["git", "-C", str(path), "update-ref", "--stdin"]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -167,6 +200,8 @@ def publish(path: Path, branch: str, expected: str, new: str, verify: dict[str, 
         process.stdin.write(f"update {branch} {new} {expected}\n")
         reply("prepare")
         updated = False
+        atomic(marker, json.dumps({"branch": branch, "old": expected, "new": new,
+                                   "checkout": str(active) if active else None}).encode())
         try:
             current = next((tree.path for tree in worktrees(path) if tree.branch == branch), None)
             if current != active or (current and head_ref(current) != branch):
@@ -177,9 +212,11 @@ def publish(path: Path, branch: str, expected: str, new: str, verify: dict[str, 
                 run(active, "read-tree", "-m", "-u", expected, new)
                 updated = True
             reply("commit")
+            marker.unlink(missing_ok=True)
         except BaseException:
             if updated:
                 run(active, "read-tree", "-m", "-u", new, expected)
+            marker.unlink(missing_ok=True)
             raise
         finally:
             process.stdin.close()

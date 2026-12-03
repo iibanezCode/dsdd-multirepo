@@ -26,10 +26,26 @@ class ReviewRequired(Blocked):
 
 def _result(value) -> dict:
     keys = {"status", "summary", "files", "questions", "findings"}
-    if not isinstance(value, dict) or set(value) != keys:
+    if not isinstance(value, dict) or set(value) - keys - {"review"}:
+        raise Invalid("Invalid skill result fields")
+    if not keys <= set(value):
         raise Invalid("Invalid skill result fields")
     if value["status"] not in ("complete", "questions", "blocked") or not isinstance(value["summary"], str):
         raise Invalid("Invalid skill result status or summary")
+    if "review" in value:
+        review = value["review"]
+        fields = {"examined", "evidence", "conclusion"}
+        if not isinstance(review, dict) or not fields <= set(review) or set(review) - fields - {"data_changes"}:
+            raise Invalid("Invalid skill review fields")
+        for group in ("examined", "evidence", "data_changes"):
+            if group in review and (not isinstance(review[group], list)
+                                    or not all(isinstance(item, str) for item in review[group])):
+                raise Invalid(f"Invalid skill review {group}")
+        if not review["examined"] or not review["evidence"] or not isinstance(review["conclusion"], str):
+            raise Invalid("A skill review needs examined sources, evidence, and a conclusion")
+        review["conclusion"] = review["conclusion"].strip()
+        if not review["conclusion"]:
+            raise Invalid("A skill review needs a conclusion")
     for group, fields in (("files", {"path", "content"}),
                           ("questions", {"id", "question", "evidence", "recommendation"})):
         if not isinstance(value[group], list) or any(
@@ -45,13 +61,13 @@ def _result(value) -> dict:
 
 
 def invoke(store: Store, operation: dict, role: str, inputs: dict, cwd: Path, *,
-           step_key=None, artifacts: dict[str, str] | None = None) -> dict:
+           step_key=None, artifacts: dict[str, str] | None = None, fingerprint_inputs: dict | None = None) -> dict:
     if role not in ROLES:
         raise Invalid(f"Unknown skill role: {role}")
     step_key = step_key or role
     artifacts = artifacts or {}
     checksums = {identifier(name, "artifact name"): digest(content.encode()) for name, content in artifacts.items()}
-    fingerprint = digest([role, step_key, inputs, checksums])
+    fingerprint = digest([role, step_key, inputs if fingerprint_inputs is None else fingerprint_inputs, checksums])
     answers = operation["answers"].get(fingerprint, {})
     request_id = digest([operation["id"], fingerprint, answers])[:24]
     prior = operation["steps"].get(step_key)

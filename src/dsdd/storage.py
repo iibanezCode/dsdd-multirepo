@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import re
+import stat
 import uuid
 
 import yaml
@@ -141,8 +142,8 @@ class Store:
     def start(self, command: str, args: list[str], cwd: Path, product: Path | None) -> str:
         operation = uuid.uuid4().hex[:16]
         self.write(f"operations/{operation}.json", {
-            "id": operation, "command": command, "args": args, "cwd": str(cwd),
-            "product": str(product) if product else None, "updated": now(),
+            "id": operation, "command": command, "args": args, "cwd": str(cwd.resolve()),
+            "product": str(product.resolve()) if product else None, "updated": now(),
             "state": "running", "steps": {}, "answers": {},
         })
         return operation
@@ -165,3 +166,32 @@ class Store:
             if record["product"] == str(product) and record["state"] != "complete":
                 out.append(record)
         return sorted(out, key=lambda operation: operation["updated"], reverse=True)
+
+
+@contextmanager
+def suite_resource_lock(name: str):
+    """Serialize cooperative suite runners for this user on this host.
+
+    This authority is independent of DSDD_STATE_DIR. The directory must not
+    be removed while runners are active; flock cannot protect an unlinked file.
+    """
+    root = Path("/tmp") / f"dsdd-suite-resources-{os.getuid()}"
+    try:
+        root.mkdir(mode=0o700, exist_ok=True)
+        info = root.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise Blocked(f"Unsafe suite resource lock directory: {root}")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(root / f"{digest(name)}.lock", flags, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise Blocked(f"Unsafe suite resource lock file for {name}")
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if os.stat(root / f"{digest(name)}.lock", follow_symlinks=False).st_ino != info.st_ino:
+                raise Blocked(f"Suite resource lock replaced while waiting: {name}")
+            yield fd
+        finally:
+            os.close(fd)
+    except OSError as error:
+        raise Blocked(f"Cannot establish suite resource exclusion for {name}: {error}") from error

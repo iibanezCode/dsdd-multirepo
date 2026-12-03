@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from dsdd.testing.junit import TestResult, read_junit
+from dsdd.suite_runner.junit import TestResult, read_junit
 
 
 class ReadJUnitTests(unittest.TestCase):

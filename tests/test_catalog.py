@@ -41,7 +41,7 @@ class CatalogTests(unittest.TestCase):
         catalog = Catalog({name.rsplit("/", 1)[-1][:-3]: parse(content, name)
                            for name, content in written.items()})
         catalog.require_valid()
-        self.assertEqual(catalog.items["ALPHA-001"].module, "BETA")
+        self.assertEqual(catalog.items["ALPHA-001"].spec_module, "BETA")
         self.assertEqual(catalog.items["ALPHA-001"].parent, "ALPHA-R01")
         self.assertIn("ALPHA-R02", catalog.items)
 

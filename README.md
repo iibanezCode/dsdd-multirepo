@@ -19,11 +19,20 @@ uv run --script scripts/show.py --root /path/to/docs --propose REF --task T01
 uv run --script scripts/show.py --root /path/to/docs CORE-001 CORE-R01
 ```
 
-See the [workflow helper formats](docs/workflow.md) and the
-[Batura migration inventory](docs/batura-migration.md).
+See the [workflow helper formats](docs/workflow.md). The [remaining work plan](docs/remaining-work-plan.md) tracks pending implementation and verification.
 
 Run the fixture tests with PyYAML installed:
 
 ```sh
 PYTHONPATH=src python -m unittest discover -s tests -v
 ```
+
+## Development checkout
+
+Work on DSDD from this standalone checkout. Products consume these skill
+sources through their own agent skill directories and resolve the helper
+scripts from this checkout. For a local checkout, create relative links from
+the product's `.agents/skills/` and `.claude/skills/` to the required
+directories under `skills/`. Product paths and runners remain in the product.
+This development arrangement does not require publishing or installing a
+versioned plugin.

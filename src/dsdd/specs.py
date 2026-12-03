@@ -12,11 +12,16 @@ from .storage import Store, digest, identifier, string, yaml_bytes, yaml_data
 from .workspace import Product
 
 
-def evidence(product: Product, document, candidates: dict, *, required=True):
+def evidence(product: Product, document, candidates: dict, *, required=True, diagnostics=None):
+    def issue(message):
+        if diagnostics is None:
+            raise Blocked(message)
+        diagnostics.append(message)
+
     for item in document.items:
         lines = item.parts.get("Evidence", ())
         if item.kind == "requirement" and required and not lines:
-            raise Blocked(f"{item.id}: missing code evidence")
+            issue(f"{item.id}: missing code evidence")
         for line in lines:
             citation = line.removeprefix("- **Evidence** (internal):").strip()
             if not citation:
@@ -25,16 +30,22 @@ def evidence(product: Product, document, candidates: dict, *, required=True):
             if not match:
                 raise Invalid(f"{item.id}: invalid evidence reference: {citation}")
             repo, rev, path, line_number, symbol = match.groups()
-            location = product.resolve_repo(repo).path
-            resolved = git.resolve(location, rev)
-            if repo not in candidates or not git.ancestor(location, resolved, candidates[repo]):
-                raise Blocked(f"{item.id}: evidence revision is outside the pinned candidate history")
+            try:
+                location = product.resolve_repo(repo).path
+            except Invalid:
+                issue(f"{item.id}: evidence repository {repo} is unavailable")
+                continue
+            resolved = git.resolve(location, rev, required=False)
+            if not resolved or repo not in candidates or not git.ancestor(location, resolved, candidates[repo]):
+                issue(f"{item.id}: evidence revision is unavailable or outside the pinned candidate history")
+                continue
             original = git.blob(location, resolved, path)
             candidate = git.blob(location, candidates[repo], path)
             if original is None or candidate is None or not 1 <= int(line_number) <= len(original.splitlines()):
-                raise Blocked(f"{item.id}: evidence {repo}/{path}:{line_number} cannot be resolved")
+                issue(f"{item.id}: evidence {repo}/{path}:{line_number} cannot be resolved")
+                continue
             if symbol and symbol.rsplit(".", 1)[-1].encode() not in candidate:
-                raise Blocked(f"{item.id}: evidence symbol {symbol} missing from {repo}/{path}")
+                issue(f"{item.id}: evidence symbol {symbol} missing from {repo}/{path}")
 
 
 def _review_scope(document, context, previous, signatures=None):
@@ -56,7 +67,7 @@ def _review_scope(document, context, previous, signatures=None):
 
 
 def _verify_module(product, store, operation, snapshot, document, points, entries, references):
-    location = f"reviews/{product.key}/{document.module}.json"
+    location = f"reviews/{product.key}/{document.spec_module}.json"
     context = {
         "sources": snapshot["sources"],
         "references": snapshot["references"],
@@ -106,9 +117,9 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
     prefix = identifier(prefix, "module ID", PREFIX)
     target = f"specs/{prefix}.md"
     current = git.blob(product.root, parent, target)
-    map_data = read_mapping(product.root, parent, "specs/_map.yaml", {"modules": {}, "baseline": {}})
+    map_data = read_mapping(product.root, parent, "specs/_map.yaml", {"spec_modules": {}, "baseline": {}})
     all_points = read_mapping(product.root, parent, "specs/_points.yaml", {"points": []})
-    if map_data["modules"].get(prefix, {}).get("state") == "closed":
+    if map_data["spec_modules"].get(prefix, {}).get("state") == "closed":
         raise Blocked(f"Update closed module {prefix} through a proposal")
     supplied = []
     reference_artifacts = {}
@@ -120,7 +131,7 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
         artifact = f"reference-{number}.md"
         reference_artifacts[artifact] = excerpt.decode()
         supplied.append({"path": str(path), "artifact": artifact, "sha256": digest(excerpt)})
-    snapshot = {"module": prefix, "name": name or prefix, "sources": heads, "target": target,
+    snapshot = {"spec_module": prefix, "name": name or prefix, "sources": heads, "target": target,
                 "repo_paths": {repo: str(product.repos[repo].path) for repo in heads},
                 "draft_hash": digest(current) if current else None, "references": supplied}
     fingerprint = digest(snapshot)
@@ -145,7 +156,7 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
                 continue
             role = "repo-analyst"
             key = f"{role}/{repo}"
-            analyzed = agents.invoke(store, operation, role, {"repo": repo, "sha": heads[repo], "module": prefix},
+            analyzed = agents.invoke(store, operation, role, {"repo": repo, "sha": heads[repo], "spec_module": prefix},
                                      product.repos[repo].path, step_key=key,
                                      artifacts={"inventory.yaml": yaml_bytes(report).decode()})
             survey[repo] = agents.completed(analyzed, operation, role, step_key=key)["summary"]
@@ -197,7 +208,7 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
                 raise Blocked(f"Map entry does not resolve at the pinned commit: {repo_name}/{path}")
             if not entry.get("requirements") or set(entry["requirements"]) - requirements:
                 raise Invalid("Map entries must identify requirements of this module")
-            entry_ids[entry["id"]] = {**entry, "module": prefix, "sha": heads[repo_name],
+            entry_ids[entry["id"]] = {**entry, "spec_module": prefix, "sha": heads[repo_name],
                                       "state": "verified" if close else "inferred"}
     for entry in entry_ids.values():
         for item in document.items:
@@ -207,10 +218,10 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
                      for line in item.parts.get("Evidence", ())]
             if any(match and (match[1], match[3], match[5]) == (entry["repo"], entry["path"], entry["symbol"])
                    for match in links):
-                entry.update(module=prefix, state="verified" if close else "inferred")
+                entry.update(spec_module=prefix, state="verified" if close else "inferred")
                 entry["requirements"] = sorted(set(entry["requirements"]) | {item.id})
     map_data["entries"] = list(entry_ids.values())
-    map_data["modules"][prefix] = {"name": name or prefix, "state": "closed" if close else "draft",
+    map_data["spec_modules"][prefix] = {"name": name or prefix, "state": "closed" if close else "draft",
                                   "sources": heads}
     if close:
         if not document.items:
@@ -223,11 +234,11 @@ def run(product: Product, store: Store, operation: dict, prefix: str | None, *,
                 check_case_points(item, [point for point in points.values() if point.case == item.id])
         _verify_module(product, store, operation, snapshot, document,
                        [p for p in all_points["points"] if p["case"] in {item.id for item in document.items}],
-                       [entry for entry in map_data["entries"] if entry.get("module") == prefix],
+                       [entry for entry in map_data["entries"] if entry.get("spec_module") == prefix],
                        reference_artifacts)
     new = docs_commit(product, store, parent, {
         target: content.encode(), "specs/_map.yaml": yaml_bytes(map_data),
         **({"specs/_points.yaml": yaml_bytes(all_points)} if incoming_points else {}),
     }, f"docs: {'close' if close else 'draft'} {prefix} catalog", ("specs/",))
-    return {"module": prefix, "state": map_data["modules"][prefix]["state"], "commit": new,
+    return {"spec_module": prefix, "state": map_data["spec_modules"][prefix]["state"], "commit": new,
             "diagnostics": [vars(d) for d in document.diagnostics]}

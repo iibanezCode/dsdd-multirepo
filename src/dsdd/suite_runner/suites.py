@@ -13,7 +13,8 @@ import uuid
 
 from .. import git
 from ..errors import Blocked, Invalid
-from ..storage import Store, digest, identifier, inside, now, relative_path, sequence, string, yaml_data
+from ..points import JUnit_name
+from ..storage import Store, digest, identifier, inside, now, relative_path, sequence, string, suite_resource_lock, yaml_data
 from ..workspace import Product
 from .junit import read_junit
 
@@ -45,13 +46,9 @@ def _command(raw, label):
     return values
 
 
-def from_bytes(raw: bytes | None, repo: str) -> dict[str, Suite]:
-    if raw is None:
-        return {}
-    data = yaml_data(raw, f"{repo}/dsdd.yaml")
-    mapping = data.get("suites")
-    if data.get("schema") != 1 or not isinstance(mapping, dict) or not mapping:
-        raise Invalid(f"{repo}/dsdd.yaml: expected schema 1 with named suites")
+def from_mapping(mapping, repo: str) -> dict[str, Suite]:
+    if not isinstance(mapping, dict):
+        raise Invalid(f"{repo}/suites: expected a mapping")
     out = {}
     for name, value in mapping.items():
         name = identifier(name, "suite ID")
@@ -63,6 +60,8 @@ def from_bytes(raw: bytes | None, repo: str) -> dict[str, Suite]:
             raise Invalid(f"{label}: unsupported suite fields: {', '.join(sorted(map(str, unknown)))}")
         codes = sequence(value.get("complete", [0]), f"{label} complete codes")
         reports = _strings(value.get("junit"), f"{label} JUnit paths")
+        if "regression" in value and type(value["regression"]) is not bool:
+            raise Invalid(f"{label} regression: expected a boolean")
         if not reports or not codes or any(type(code) is not int or code not in range(256) for code in codes):
             raise Invalid(f"{label}: declare JUnit files and complete exit codes")
         out[name] = Suite(repo, name, _command(value.get("command"), label), tuple(codes),
@@ -74,11 +73,17 @@ def from_bytes(raw: bytes | None, repo: str) -> dict[str, Suite]:
     return out
 
 
-def configured(product: Product, candidates: dict[str, str]) -> dict[tuple[str, str], Suite]:
+def configured(product: Product, specs_sha: str) -> dict[tuple[str, str], Suite]:
     out = {}
-    for repo, sha in candidates.items():
-        location = product.resolve_repo(repo).path
-        for name, suite in from_bytes(git.blob(location, sha, "dsdd.yaml"), repo).items():
+    raw = git.blob(product.root, specs_sha, "product.yaml")
+    if raw is None:
+        raise Blocked(f"Missing product.yaml at specs commit {specs_sha}")
+    data = yaml_data(raw, "product.yaml")
+    for entry in sequence(data.get("repos"), "repositories"):
+        repo = identifier(entry.get("name"), "repository ID")
+        if repo == data.get("docs") and entry.get("suites"):
+            raise Invalid(f"{repo}: specs repository cannot declare product suites")
+        for name, suite in from_mapping(entry.get("suites", {}), repo).items():
             out[repo, name] = suite
     return out
 
@@ -95,9 +100,9 @@ def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict
     return digest(inputs), inputs
 
 
-def _run(command, cwd: Path, env: dict, log):
+def _run(command, cwd: Path, env: dict, log, resource_fds=()):
     process = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
-                               stdin=subprocess.DEVNULL, start_new_session=True)
+                               stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=tuple(resource_fds))
     try:
         return process.wait()
     except BaseException:
@@ -123,14 +128,52 @@ def history(store: Store, namespace: str, key: str) -> list[dict]:
     name = f"attempts/{namespace}/{key}/index.json"
     records = store.read(name, [])
     for record in records:
-        if record["complete"] and not _verify_reports(record, store.path / record["artifact_dir"]):
-            record["complete"] = False
-            record["diagnostic"] = "JUnit artifacts are missing or have changed"
+        _diagnose_duplicates(record)
+        if record["complete"]:
+            folder = store.path / record["artifact_dir"]
+            if not _verify_reports(record, folder):
+                record["complete"] = False
+                record["diagnostic"] = "JUnit artifacts are missing or have changed"
+                continue
+            log = folder / "suite.log"
+            if not record.get("log") or not log.is_file() or sha256(log.read_bytes()).hexdigest() != record["log"]:
+                record["complete"] = False
+                record["diagnostic"] = "Suite log is missing or has changed"
+                continue
+            expected = []
+            names = list(record["reports"])
+            required_reports = record.get("inputs", {}).get("definition", {}).get("junit", [])
+            required = [f"junit-{index}.xml" for index in range(len(required_reports))]
+            if set(names) != set(required):
+                record["complete"] = False
+                record["diagnostic"] = "JUnit artifact set is incomplete"
+                continue
+            for name in required:
+                report = read_junit(folder / name)
+                if report.state in {"missing", "invalid"}:
+                    record["complete"] = False
+                    record["diagnostic"] = "JUnit artifact is invalid"
+                    break
+                expected.extend(asdict(test) for test in report.tests)
+            if record["complete"] and expected != record.get("tests"):
+                record["complete"] = False
+                record["diagnostic"] = "JUnit results differ from the preserved reports"
     return records
 
 
+def _diagnose_duplicates(record: dict) -> None:
+    seen = set()
+    duplicates = set()
+    for test in record.get("tests", []):
+        identity = (test["classname"], JUnit_name(test["name"]))
+        if identity in seen:
+            duplicates.add(identity)
+        seen.add(identity)
+    record["duplicate_tests"] = [list(identity) for identity in sorted(duplicates)]
+
+
 def execute(store: Store, product: Product, namespace: str, suite: Suite,
-            candidates: dict[str, str], contracts: dict, *, retry=False) -> dict:
+            candidates: dict[str, str], contracts: dict, *, retry=False, specs_sha=None) -> dict:
     key, inputs = signature(suite, candidates, contracts)
     base = f"attempts/{namespace}/{key}"
     lease = f"{product.key}/{namespace}/{suite.repo}/{suite.name}"
@@ -158,13 +201,14 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         folder = inside(store.path, artifact_dir)
         folder.mkdir(parents=True)
         record = {"id": attempt_id, "started": now(), "state": "running", "complete": False,
-                  "artifact_dir": artifact_dir, "inputs": inputs, "reports": {}, "tests": []}
+                  "artifact_dir": artifact_dir, "inputs": inputs, "reports": {}, "tests": [],
+                  "specs_sha": specs_sha}
         attempts.append(record)
         store.write(f"{base}/index.json", attempts)
         try:
             with ExitStack() as stack:
-                for resource in sorted(suite.resources):
-                    stack.enter_context(store.lock(f"suite resource/{resource}"))
+                resource_fds = [stack.enter_context(suite_resource_lock(resource))
+                                for resource in sorted(suite.resources)]
                 repo = product.resolve_repo(suite.repo)
                 cwd = stack.enter_context(git.isolated(repo.path, candidates[repo.name], store.path / "worktrees"))
                 env = {**os.environ, "DSDD_CHECKOUTS": json.dumps({repo.name: str(cwd)}),
@@ -177,7 +221,7 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                     if path.is_file():
                         path.unlink()
                 log = stack.enter_context((folder / "suite.log").open("wb"))
-                record["exit_code"] = _run(suite.command, cwd, env, log)
+                record["exit_code"] = _run(suite.command, cwd, env, log, resource_fds)
                 record["complete"] = record["exit_code"] in suite.complete
                 if not record["complete"]:
                     record["diagnostic"] = f"Incomplete suite exit {record['exit_code']}"
@@ -201,6 +245,10 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         except (OSError, Blocked, Invalid) as error:
             record.update(complete=False, state="finished", diagnostic=str(error))
         finally:
+            _diagnose_duplicates(record)
+            log_path = folder / "suite.log"
+            if log_path.is_file():
+                record["log"] = sha256(log_path.read_bytes()).hexdigest()
             record["finished"] = now()
             store.write(f"{base}/index.json", attempts)
         return record
