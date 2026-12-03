@@ -32,7 +32,8 @@ manifest update: `version` is a readable value and `local_changes` reports
 whether the harness checkout had unpublished changes. It is informational.
 Setup and explicit updates stamp it; ordinary runs do not rewrite it. A
 manifest without it, or a recorded value that differs from the executed
-harness, never blocks an operation. Status reports the recorded and executed
+harness, never blocks an operation. The recorded value identifies the harness
+used for that preparation, not the one executing. Status reports the recorded and executed
 values separately and flags a version difference as information, not as an
 approval or compatibility claim.
 
@@ -48,6 +49,9 @@ root; `junit` lists required checkout-relative reports. `complete` defaults to
 `requires` names executables, `exclusive` names serialized resources, and
 `environment` names variables whose value hashes affect reuse. A suite is
 identified as `repo/suite`. Empty or omitted suites do not add a runner.
+A suite runs in an isolated checkout of its repository; its command receives
+that checkout and commit in `DSDD_CHECKOUTS` and `DSDD_CANDIDATES`, and a unique
+`DSDD_ATTEMPT_ID`. A completed attempt requires all declared JUnit files to parse.
 
 Suite resource locks are shared across state directories for the same OS user
 and host, under `/tmp/dsdd-suite-resources-<uid>`. Cooperative runners acquire
@@ -57,11 +61,13 @@ containers with separate `/tmp`, and processes that do not honor this protocol
 are outside its scope; it is not a distributed lock. Unsafe or inaccessible
 lock directories and detected replacement block the suite.
 
-Setup confirms a complete manifest draft before registration. A later update
+Setup confirms a complete manifest draft before registration; the explicit
+confirmation approves the manifest, branch selection, and decision identity.
+`--run-suites` is an optional explicit runner check after setup. A later update
 for a repo addition, relocation, local integration branch or actor is confirmed
 against the displayed manifest and specs SHA. Suite edits use versioned manifest
-commits. A resumed implementation keeps its configuration specs SHA; an
-explicit new verification may pin a later one while retaining the candidate.
+commits. Resuming, retrying and explicit new verification keep or replace the
+configuration specs SHA as described in §4.7.3.
 
 ### 4.2 Catalog
 
@@ -79,12 +85,13 @@ reserved. Use the spec-module index to locate moved items.
 ### 4.3 Proposal
 
 The agreement records the title, objective, catalog base, ordered tasks,
-changed-case verification points, any new modules and shared contracts,
-and review decisions. Each task declares its ID, repo, cases, and local
+changed-case verification points (`points`), any new modules (`new_spec_modules`)
+and shared contracts (`contracts`), and review decisions. Each task declares its ID, repo, cases, and local
 dependencies. A case may be assigned to several tasks. Freeze fixes the
-agreement by commit. Shared changes and findings are resolved in proposal review.
+agreement by commit and requires the user's agreement to the scope. Shared changes and findings are resolved in proposal review.
 `tasks` is a list of mappings with `id`, `repo`, `title`, and `cases`;
-`depends_on` references task IDs in the same repo. The same ID in different
+`depends_on` references task IDs in the same repo. An optional integer `priority`
+orders tasks: a higher number comes first and document order breaks ties. The same ID in different
 repos identifies different tasks; duplicate ID and repo pairs are invalid.
 When a review adds a task to adapt an already implemented task to a changed
 case or contract, its `addresses` list names that task's ID in the same repo.
@@ -98,8 +105,12 @@ agreement requires proposal review, but grouping alone does not restart a task.
 Status derives readiness from task integration: every member must be integrated;
 a cancelled member is not silently treated as integrated. It reports available
 integration commits and whether a later sprint in the same proposal is already
-integrated in that repo. A sprint is an organizational grouping and creates no
-separate integration, test record, delivery, or deployment.
+integrated in that repo. Tasks may be advanced out of sprint order and retain
+their individual integration approvals. A sprint is an organizational grouping
+and creates no separate integration, test record, delivery, or deployment. A
+ready sprint reports configured remotes as push reminders; freezing a proposal
+and completing delivery also report relevant configured remotes. No push is
+performed automatically.
 
 A review records a `review` mapping with `reason`, `actor`,
 `proposal_changed`, `affected`, and the finding `decisions`. Each `affected`
@@ -153,11 +164,15 @@ phase goals and task-part descriptions are optional there and can remain solely
 in Markdown. Persisted-data transition fields remain structured for validation.
 A phase may declare `review_depends_on`
 as a list of relevant phase IDs; omitted declarations conservatively depend
-on every other phase. Transitive dependencies propagate review.
+on every other phase; use `[]` only after assessing that the phase is
+independent. Transitive dependencies propagate review.
 Each phase has `id` and `paths`, with optional `goal`, `tests` and `artifacts`;
-an artifact identifies its repo, path, and commit. A phase that writes
-persisted data declares `changes_data: true`, `previous_states`,
-`transformation`, tests, and at least one automated `test_links` entry. Obvious migration-like paths
+an artifact identifies its repo, path, and commit. The optional plan `evidence`
+lists requirement, path, line, and symbol references that will be resolved in the
+delivery candidates; `regression` can identify case or requirement IDs to include.
+A phase that writes persisted data declares `changes_data: true`, `previous_states`,
+`transformation`, tests, and at least one automated `test_links` entry; its
+tests include a test with existing data. Obvious migration-like paths
 (`migrations/`, `versions/`, `alembic/`, `*.sql`, and `*migration*.py`) require
 that declaration. A phase may state `changes_data: false` explicitly; when supplied, the value
 must be boolean. For paths that do not look like migrations, an omitted value
@@ -186,8 +201,9 @@ Before integration and delivery the helper checks the persisted local reports,
 log, suite definition, inputs and results against that historical verification;
 missing, altered or inapplicable evidence blocks the transition.
 The approved task runs in
-its own worktree. Integration approval is bound to the displayed source SHA
-and destination SHA and decision actor. A durable Git record under
+its own worktree. Integration follows the dependency order and requires approval
+for each source and destination pair. Integration approval is bound to the
+displayed source SHA and destination SHA and decision actor. A durable Git record under
 `refs/dsdd/integrations/<proposal>/<task>/<repo>/` binds that approval to the
 resulting integration candidate. A task counts as integrated for dependencies
 and delivery only when an applicable approved candidate is in the selected
@@ -195,9 +211,19 @@ history and its implemented plan matches. An integration performed outside the
 harness does not itself constitute approval.
 An implemented dependency contributes its implementation-record commit and
 separately identifies the earlier tested code commit. Plans record those
-dependency inputs.
+dependency inputs. Implemented tasks are never reopened (§4.3); a later finding or
+review leaves an implemented task and its evidence unchanged.
+
+Resuming or retrying an operation keeps its configuration specs SHA, and neither
+constitutes an approval. `--retry` repeats an attempt. An explicit new verification
+(`--new-verification`) may pin a later configuration specs SHA to adopt a newer
+suite definition, retaining the candidate code and applicable prior attempts.
 
 #### 4.7.4 Restart and cancelled dependencies
+
+Implemented tasks are never reopened (§4.3): a restart applies only to a task
+that is not yet implemented, and adaptation work of an implemented task goes to
+a new addressing task.
 
 A later proposal review preserves work but
 invalidates checkpoints or evidence whose applicable inputs changed.
@@ -255,7 +281,7 @@ or phases. Flag it as blocking only for the affected work. Use proposal review
 for its disposition, shared scope changes, and known-defect decisions.
 The local record is `docs/plans/<proposal>/<task>/findings.yaml`; a finding
 does not itself add or change a task in a frozen proposal. An implemented task
-is retained rather than reopened for a later finding.
+is not reopened for a later finding (§4.3).
 Each finding has an ID, summary, evidence, repo, task, source commit, affected
 task/repo pairs, blocking flag, actor and optional phase. Proposal review records
 its decision, reason and actor in the frozen agreement. New finding IDs use a
@@ -301,8 +327,9 @@ in a test name does not create a link.
 #### 4.18.1 Confirmation
 
 The local delivery state stores the last presented selection separately from
-the last confirmed selection. Confirmation binds actor, candidates, selected
-proposal revisions, required verification IDs, selected suites and their
+the last confirmed selection. The presented selection includes the complete
+candidates and `configuration_specs_sha`. Confirmation binds actor, candidates,
+selected proposal revisions, required verification IDs, selected suites and their
 effective definitions. A new preview is not confirmation. After checks complete, a separate final
 confirmation binds the actor and selection, current point definitions,
 contracts, matrix, applicable manual decisions and suite attempts. It is
@@ -342,14 +369,22 @@ editable. Generated results are written to immutable content-addressed files
 in its `results/` directory, and the delivery output names the current snapshot.
 On publication, the applicable snapshot is also committed as
 `published-results.yaml` alongside the release record; the editable matrix and
-local snapshot directory remain user-owned checkout files. The helper never overwrites the editable matrix. A persistent local owner marker
+local snapshot directory remain user-owned checkout files. The helper never overwrites the editable matrix. The non-preview result names
+`editable_matrix` and `results_snapshot` relative to the specs checkout; in the
+matrix, edit only the manual `result` and `reason` fields or append explicit
+failure exceptions. `pending` replaces a recorded manual result; recorded
+exception entries are not deleted. After editing, delivery runs again to
+incorporate the decisions. The snapshot, rather than an old editable value,
+shows the currently applicable result. A persistent local owner marker
 blocks a second state directory for the same delivery. When the selected matrix
 or its relevant candidate inputs change, the helper preserves the previous file
 and creates a new generation. It first records any pending decisions against
 the previous pinned selection, when that context is available. Applicable
 historical results remain in local evidence; the new editable fields start
-empty. If the previous inputs cannot be established, unrecorded edits block
-the transition. Prior matrix
+empty. When the selection changes, the helper returns the new `editable_matrix`
+path and the previous generation remains in the checkout. If the previous inputs
+cannot be established, unrecorded edits block the transition; preserve the old
+file and inspect the diagnostic. Prior matrix
 generations are checked for late edits before publication, and their original
 bytes are preserved in local matrix history for inspection. The helper detects
 changes while reading and rechecks the file
@@ -361,7 +396,11 @@ after the final check; the helper cannot prevent that race. The published
 `release/<delivery>/release.yaml` records the selected revisions, candidates,
 matrix, blockers, suites, configuration specs SHA, confirmed selection and
 actor. A blocked delivery keeps reports and diagnostics without creating that
-published delivery record.
+published delivery record; it keeps its evidence on the local Git ref
+`refs/dsdd/evidence/RELEASE`, and the current issues file is read with
+`git show refs/dsdd/evidence/RELEASE:release/RELEASE/issues.md`. A verified close
+publishes the release evidence and catalog in one commit on the docs integration
+branch.
 
 #### 4.18.3 Manual results and exceptions
 
@@ -380,6 +419,10 @@ environment note. A manual exception names `point`, the failing result ID as
 required for a linked failure and omitted for an unlinked failure. The helper
 records the actor and accepts only the matching failure in that attempt.
 Accepted failures remain failed and omitted manual checks remain omitted.
+The recorded actor is the manifest's configured decision identity
+(`product.actor`); the person confirms the result and does not supply an actor
+field. A wrong identity is corrected through a manifest update (§4.1), not
+through delivery input.
 
 #### 4.18.4 Trace diagnostics and untraced
 
@@ -416,7 +459,8 @@ capabilities and limits.
 
 A task is planned and implemented in its own worktree. A local dependency may
 be developed after its predecessor is implemented; integration follows the
-dependency order and requires approval for each source and destination pair.
+dependency order and requires approval for each source and destination pair
+(§4.7.3).
 If an incorporated dependency is cancelled, or a proposal review affects a
 not-yet-implemented task, §4.7.4 applies: the task restarts from the latest valid
 integration base plus applicable implemented dependency commits, and it waits
@@ -427,7 +471,8 @@ distinct. A finding can block the affected work; changes to a frozen proposal
 require review. A delivery requires both persisted confirmations of §4.18.1 (its
 presented selection, and the closure with the applicable evidence) before
 publication. Resuming an
-operation preserves its configuration and does not itself constitute approval.
+operation preserves its configuration and does not itself constitute approval
+(§4.7.3).
 Task status, operation status and suite-attempt status are distinct: a task may
 be pending, planning, draft, planned, implementing, implemented, integrated or
 cancelled; an operation may be running, waiting for a role, blocked,
