@@ -119,11 +119,12 @@ with `## CORE` and give each changed item a `Delta` field of `new`,
 `Destination`. Cases outside a requirement subsection explicitly name
 `Requirement`. A changed case may be assigned to several tasks.
 
-A plan declares `phases`. Each phase has `id`, `goal`, `paths`, and
-optional `tests` and `artifacts`. Artifacts name another repo, path, and
-commit. Set `changes_data` to a boolean and, when true, describe
+A plan declares `phases`. Each phase has `id` and `paths`, and
+optional `goal`, `tests` and `artifacts`. Artifacts name another repo, path, and
+commit. `changes_data` may be omitted for paths that do not look like migrations;
+a supplied value must be a boolean and, when true, the phase describes
 `previous_states`, `transformation`, and `tests`. Obvious migration-like paths
-must use that declaration; a missing or non-boolean value is rejected. The
+must declare `changes_data: true` with that description. The
 optional plan `evidence` lists requirement, path, line, and symbol references
 that will be resolved in the delivery candidates. `regression` can identify
 case or requirement IDs to include.
@@ -137,7 +138,7 @@ claim that every possible semantic data change was detected. See
 `reference/roles.md` and `docs/hooks.md`.
 
 Each assigned case has an automated `verification_parts` entry with `case`,
-a `description`, and `tests` containing explicit `repo`, `suite`, `classname`,
+an optional `description`, and `tests` containing explicit `repo`, `suite`, `classname`,
 and JUnit `name` links. A phase may also declare `test_links` with those fields;
 a task with no assigned cases needs at least one such link. These tests verify
 the task contribution; manual validation of the complete case is done in delivery.
