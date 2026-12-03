@@ -109,7 +109,8 @@ task definitions, assigned cases or verifications, shared contracts, and
 dependencies. When declarations are present they must include every derived
 required task or the review is rejected. A review that changes the proposal
 restarts each affected, not-yet-implemented task from a valid clean base as
-described in §4.7. Implemented tasks are never reopened; a new addressing task
+described in §4.7.4; the task waits or blocks instead of restarting when the
+base cannot be accredited. Implemented tasks are never reopened; a new addressing task
 carries adaptation work.
 
 ### 4.4 Delta
@@ -122,6 +123,8 @@ specify `Requirement`. A draft may use provisional IDs such as
 
 ### 4.7 Tasks and plans
 
+#### 4.7.1 Plan files, Markdown binding and review
+
 A task is scoped to a proposal, task ID, and repo. Its local plan is stored at
 `docs/plans/<proposal>/<task>/plan.yaml`. Local plans record the
 pinned code base, frozen revision, scoped phases, paths, tests, and versioned
@@ -129,21 +132,28 @@ artifacts needed from other repos. A sibling `plan.md` carries the detailed plan
 Its shared context and `## Phase ID` sections are bound to YAML phase IDs;
 `markdown_sha256` and per-phase review fingerprints bind the reviewed document
 and relevant structured inputs. An independent verifier reviews changed phases
-and all phases when shared inputs change. A phase may declare `review_depends_on`
-as a list of relevant phase IDs; omitted declarations conservatively depend
-on every other phase. Transitive dependencies propagate review. The helper blocks a new implementation
+and all phases when shared inputs change. The helper blocks a new implementation
 or evidence transition if the reviewed Markdown is missing or does not match;
 it does not fabricate a review for historical records. A refresh onto a newer
 integration base preserves the existing plan and Markdown, conditionally pins
 the integration ref, and supplies the merged worktree commit to the reviewer.
+The plan records `repo`, `task`, `proposal`,
+`revision`, `base`, `state`, the task definition and agreement fingerprint,
+dependency commits, completed phases, tested commit, configuration specs SHA,
+the proposal `review` snapshot, and applicable local attempts when those fields
+exist. Closing a plan with newly verified phases requires the independent plan
+verifier to return a `review` with `examined`, `evidence`, `conclusion`, and
+optional `data_changes`; the result is stored as `independent_review`. A
+verifier-identified data change outside the declared phases blocks closure.
+
+#### 4.7.2 Verification parts, persisted-data phases and plan fields
+
 The structured YAML retains phase paths and other fields required by the helper;
 phase goals and task-part descriptions are optional there and can remain solely
 in Markdown. Persisted-data transition fields remain structured for validation.
-`verification_parts` records each assigned case and its explicit test links.
-A part has `case`, `mode: automated`, an optional `description`, and a `tests` list
-whose entries contain `repo`, `suite`, `classname`, and JUnit `name`. Even
-when product validation is manual, the task contribution must have its own
-automated test evidence; manual validation belongs to delivery.
+A phase may declare `review_depends_on`
+as a list of relevant phase IDs; omitted declarations conservatively depend
+on every other phase. Transitive dependencies propagate review.
 Each phase has `id` and `paths`, with optional `goal`, `tests` and `artifacts`;
 an artifact identifies its repo, path, and commit. A phase that writes
 persisted data declares `changes_data: true`, `previous_states`,
@@ -152,14 +162,20 @@ persisted data declares `changes_data: true`, `previous_states`,
 that declaration. A phase may state `changes_data: false` explicitly; when supplied, the value
 must be boolean. For paths that do not look like migrations, an omitted value
 is currently accepted and the independent review remains responsible for
-identifying undeclared data changes. The plan records `repo`, `task`, `proposal`,
-`revision`, `base`, `state`, the task definition and agreement fingerprint,
-dependency commits, completed phases, tested commit, configuration specs SHA,
-the proposal `review` snapshot, and applicable local attempts when those fields
-exist. Closing a plan with newly verified phases requires the independent plan
-verifier to return a `review` with `examined`, `evidence`, `conclusion`, and
-optional `data_changes`; the result is stored as `independent_review`. A
-verifier-identified data change outside the declared phases blocks closure.
+identifying undeclared data changes.
+`verification_parts` records each assigned case and its explicit test links.
+A part has `case`, `mode: automated`, an optional `description`, and a `tests` list
+whose entries contain `repo`, `suite`, `classname`, and JUnit `name`. Each part
+requires at least one explicit automated test link, and each link must pass at
+the tested commit. Even when product validation is manual, the task contribution
+must have its own automated test evidence; manual validation belongs to
+delivery. Phases may add automated `test_links` with the same link fields;
+tasks with no assigned cases require at least one such phase link. Historical
+plans with manual-only task parts cannot accredit a new evidence transition
+without automated evidence.
+
+#### 4.7.3 Implementation, assessment and integration
+
 After local suites and task verification parts finish, an `implement` role
 assesses the tested changes against the reviewed plan and records its examined
 sources, evidence and conclusion in `plan_check`. The assessment is bound to the
@@ -169,8 +185,7 @@ completeness or execute additional tests named only in prose.
 Before integration and delivery the helper checks the persisted local reports,
 log, suite definition, inputs and results against that historical verification;
 missing, altered or inapplicable evidence blocks the transition.
-A plan with a persisted-data change
-records prior states, transformation, and tests. The approved task runs in
+The approved task runs in
 its own worktree. Integration approval is bound to the displayed source SHA
 and destination SHA and decision actor. A durable Git record under
 `refs/dsdd/integrations/<proposal>/<task>/<repo>/` binds that approval to the
@@ -180,11 +195,11 @@ history and its implemented plan matches. An integration performed outside the
 harness does not itself constitute approval.
 An implemented dependency contributes its implementation-record commit and
 separately identifies the earlier tested code commit. Plans record those
-dependency inputs. Each task part requires at least one explicit automated test link, and each
-link must pass at the tested commit. Phases may add automated `test_links`
-with the same link fields; tasks with no assigned cases require at least one
-such phase link. Historical plans with manual-only task parts cannot accredit
-a new evidence transition without automated evidence. A later proposal review preserves work but
+dependency inputs.
+
+#### 4.7.4 Restart and cancelled dependencies
+
+A later proposal review preserves work but
 invalidates checkpoints or evidence whose applicable inputs changed.
 
 A restart is identified by product, proposal, task, repo, and proposal
@@ -200,6 +215,23 @@ move any ref when the worktree has local changes, a required dependency is not
 applicable, the snapshot or restart ref conflicts, or a concurrent update
 changes the old task ref. Previous answers, checkpoints, attempts, and
 approvals remain historical; they do not accredit the new revision.
+
+An affected, not-yet-implemented task whose proposal changed restarts from the
+latest valid integration base plus applicable implemented dependency commits.
+It discards its own previous code advances, and its full plan and independent
+review are generated again with the new review, decisions, findings, and pinned
+commits. If a required dependency is not implemented or the base cannot be
+accredited, the task waits or blocks instead of restarting.
+
+If an incorporated dependency is cancelled, the dependent task remains blocked
+and its work is preserved until review selects a valid base or cancels it. Keep
+the existing task worktree and its history intact. After proposal review chooses
+a valid base, prepare a separate checkout from that base and port only the task's
+work, resolving any conflicts there. Preserve the original task commit under an
+archive ref, check that the cancelled commit is not an ancestor of the prepared
+candidate, and conditionally update the task ref only when the original ref and
+checkout are unchanged. Reverify the affected plan and work. If the work cannot
+be mapped or preserved, leave the task blocked with a diagnostic.
 
 ### 4.11 Contract sources
 
@@ -266,20 +298,7 @@ in a test name does not create a link.
 
 ### 4.18 Results and release
 
-A delivery pins the revision of each selected proposal and each platform
-candidate SHA. A suite attempt records its configuration specs SHA, effective
-definition, execution commit, applicable contracts and verification set,
-environment fingerprint, log, reports and individual results. A complete
-execution has an allowed exit code and valid required reports; it can still
-contain no executed tests. Every selected suite needs at least one passed or
-failed result. Duplicate normalized JUnit identities within a suite block
-evaluation. Each automated link must resolve to an applicable, non-skipped
-result. Manual evidence records the point, result, actor and applicable inputs.
-An exception names its failed test and attempt, or its manual result, and a
-reason; it does not change a failed result to passed or cover a pending link.
-A concrete failed proposal verification can be explicitly accepted; this does
-not cover pending checks. The closure publishes
-the updated catalog, map, and delivery record in specs together.
+#### 4.18.1 Confirmation
 
 The local delivery state stores the last presented selection separately from
 the last confirmed selection. Confirmation binds actor, candidates, selected
@@ -299,15 +318,20 @@ the complete assigned verification set, but not the specs provenance SHA. A
 changed set repeats the whole suite; an applicable reused attempt retains its
 original provenance.
 
-A delivery manual entry has `point` and `result` (`passed`, `failed`,
-`pending`, `blocked`, or `omitted`); blocked and omitted entries require a
-`reason`. The helper records its actor and input signature, without recording an
-environment note. A manual exception names `point`, the failing result ID as
-`attempt`, and `reason`; `defect` is optional. An automated exception names
-`repo`, `suite`, `classname`, JUnit `name`, `attempt` and `reason`; `point` is
-required for a linked failure and omitted for an unlinked failure. The helper
-records the actor and accepts only the matching failure in that attempt.
-Accepted failures remain failed and omitted manual checks remain omitted.
+#### 4.18.2 Matrix, snapshot and release evidence
+
+A delivery pins the revision of each selected proposal and each platform
+candidate SHA. A suite attempt records its configuration specs SHA, effective
+definition, execution commit, applicable contracts and verification set,
+environment fingerprint, log, reports and individual results. A complete
+execution has an allowed exit code and valid required reports; it can still
+contain no executed tests. Every selected suite needs at least one passed or
+failed result. Duplicate normalized JUnit identities within a suite block
+evaluation. Each automated link must resolve to an applicable, non-skipped
+result.
+The closure publishes
+the updated catalog, map, and delivery record in specs together.
+
 Delivery results also contain `case_summary`, grouped by case and platform,
 with constituent point details. A failure dominates; otherwise pending or
 blocked points yield pending, all omissions yield omitted, and passed plus
@@ -339,6 +363,41 @@ matrix, blockers, suites, configuration specs SHA, confirmed selection and
 actor. A blocked delivery keeps reports and diagnostics without creating that
 published delivery record.
 
+#### 4.18.3 Manual results and exceptions
+
+Manual evidence records the point, result, actor and applicable inputs.
+An exception names its failed test and attempt, or its manual result, and a
+reason; it does not change a failed result to passed or cover a pending link.
+A concrete failed proposal verification can be explicitly accepted; this does
+not cover pending checks.
+
+A delivery manual entry has `point` and `result` (`passed`, `failed`,
+`pending`, `blocked`, or `omitted`); blocked and omitted entries require a
+`reason`. The helper records its actor and input signature, without recording an
+environment note. A manual exception names `point`, the failing result ID as
+`attempt`, and `reason`; `defect` is optional. An automated exception names
+`repo`, `suite`, `classname`, JUnit `name`, `attempt` and `reason`; `point` is
+required for a linked failure and omitted for an unlinked failure. The helper
+records the actor and accepts only the matching failure in that attempt.
+Accepted failures remain failed and omitted manual checks remain omitted.
+
+#### 4.18.4 Trace diagnostics and untraced
+
+Delivery reports unresolved code evidence and map references as
+`trace_diagnostics` without blocking solely for those absences; strict spec
+review still validates its own evidence. The final confirmation includes the
+presented trace diagnostics and corrections. In materialized catalog documents,
+the helper can repair a deleted evidence path when Git identifies a unique
+100% rename, the added file is byte-identical and no other added path has that
+content. It reports the old and new citation; ambiguous cases remain diagnostics.
+An invalid or non-ancestor delivery baseline is treated as unknown rather than
+a proven empty change.
+
+When no delivery baseline is available, `untraced` for that repository is
+`null` (unknown), not an empty diff. A verifiable Evidence commit that is an
+ancestor of the candidate can identify changes to its cited path; this does
+not establish complete repository impact or trace coverage.
+
 ### 4.19 Early hooks
 
 Hooks are optional early warnings installed in an agent environment. They do
@@ -358,18 +417,16 @@ capabilities and limits.
 A task is planned and implemented in its own worktree. A local dependency may
 be developed after its predecessor is implemented; integration follows the
 dependency order and requires approval for each source and destination pair.
-If an incorporated dependency is cancelled, the dependent task remains blocked
-and its work is preserved until review selects a valid base or cancels it.
-An affected, not-yet-implemented task whose proposal changed restarts from the
-latest valid integration base plus applicable implemented dependency commits.
-It discards its own previous code advances, and its full plan and independent
-review are generated again with the new review, decisions, findings, and pinned
-commits. If a required dependency is not implemented or the base cannot be
-accredited, the task waits or blocks instead of restarting.
+If an incorporated dependency is cancelled, or a proposal review affects a
+not-yet-implemented task, §4.7.4 applies: the task restarts from the latest valid
+integration base plus applicable implemented dependency commits, and it waits
+or blocks instead of restarting when its base cannot be accredited. Implemented
+tasks are never reopened.
 The tested code commit and the later commit recording implementation are
 distinct. A finding can block the affected work; changes to a frozen proposal
-require review. A delivery requires a persisted explicit confirmation of its
-presented selection and applicable evidence before publication. Resuming an
+require review. A delivery requires both persisted confirmations of §4.18.1 (its
+presented selection, and the closure with the applicable evidence) before
+publication. Resuming an
 operation preserves its configuration and does not itself constitute approval.
 Task status, operation status and suite-attempt status are distinct: a task may
 be pending, planning, draft, planned, implementing, implemented, integrated or
@@ -381,16 +438,5 @@ excluded or cancelled task work is blocked even if reverted. Previously
 delivered work is recognized through its delivery record; missing provenance
 must not be treated as proof that the history is clean.
 Delivery reports unresolved code evidence and map references as
-`trace_diagnostics` without blocking solely for those absences; strict spec
-review still validates its own evidence. The final confirmation includes the
-presented trace diagnostics and corrections. In materialized catalog documents,
-the helper can repair a deleted evidence path when Git identifies a unique
-100% rename, the added file is byte-identical and no other added path has that
-content. It reports the old and new citation; ambiguous cases remain diagnostics.
-An invalid or non-ancestor delivery baseline is treated as unknown rather than
-a proven empty change.
-
-When no delivery baseline is available, `untraced` for that repository is
-`null` (unknown), not an empty diff. A verifiable Evidence commit that is an
-ancestor of the candidate can identify changes to its cited path; this does
-not establish complete repository impact or trace coverage.
+`trace_diagnostics`, and `untraced` is unknown (`null`) without a delivery
+baseline; neither blocks by itself. See §4.18.4.
