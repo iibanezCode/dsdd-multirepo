@@ -9,11 +9,11 @@ no significa que esté implementada o comprobada. La reorganización del 3 de
 diciembre de 2026 no ejecuta el plan ni acredita su implementación.
 
 Fuentes: [decisiones de la conversación](batura-plan-deliver-decisions.md),
-[investigación de riesgos reproducidos](history/investigacion-riesgos-delivery-resultados.md),
-[revisión independiente del plan](history/revision-plan-ejecucion.md),
+[investigación de riesgos reproducidos](investigacion-riesgos-delivery-resultados.md),
+[revisión independiente del plan](revision-plan-ejecucion.md),
 [plan de seguimiento](follow-up-plan.md),
 [plan de trabajo anterior](remaining-work-plan.md) y
-[modelo de datos operativo actual](../reference/data-model.md). Consultar
+[modelo de datos operativo actual](../../reference/data-model.md). Consultar
 también los informes de fixtures enlazados en §8. El contrato operativo actual
 es el modelo, junto con la implementación; actualizarlo con cada cambio real,
 sin documentar capacidades futuras como disponibles.
@@ -93,7 +93,7 @@ No volver a preguntarlas como condición para trabajar en este plan:
   avisos coincidentes. El push requiere indicación de la persona.
 
 El registro detallado conserva el contexto y las respuestas textuales. El
-[contraste adicional de delivery](history/contraste-delivery-batura.md) está completo
+[contraste adicional de delivery](contraste-delivery-batura.md) está completo
 como análisis documental y estático; sus límites y pruebas pendientes se
 recogen en §7–8. Una diferencia histórica no convierte una opción en una
 decisión de producto ya tomada.
@@ -305,7 +305,7 @@ presentar como pendiente una decisión ya registrada en §3–5.
 
 ## 7. Contraste de delivery con Batura
 
-El [contraste de delivery](history/contraste-delivery-batura.md) completa la revisión
+El [contraste de delivery](contraste-delivery-batura.md) completa la revisión
 documental y estática de los puntos que estaban abiertos: retirada de proposal
 bajo D01/D06, recuperación y coordinación de suites/estados, findings
 históricos, impacto sin baseline y cambios de ruta. Sus límites son explícitos:
@@ -321,7 +321,7 @@ PRs, sesiones, commits intermedios ni relajar D06 o bloqueos automáticos.
 El piloto OpenCode documenta un recorrido real de sesiones independientes,
 no equivalencia completa ni compatibilidad de Claude o Codex. Los resultados
 de compatibilidad y límites posteriores están en
-[compatibility-results](history/compatibility-results.md).
+[compatibility-results](compatibility-results.md).
 
 ## 8. Fases de trabajo y aceptación
 
@@ -336,7 +336,7 @@ real; no marcar como implementada una fase antes de sus comprobaciones.
    `dsdd-plan`, `dsdd-implement` y verificación de evidencia. Incorporar el
    Markdown vinculado, auditoría, verificador, comprobación automática de la
    task, revalidación y regresión. Contrastar la lista de riesgos de
-   [revisión independiente](history/revision-plan-ejecucion.md): reviews encadenadas,
+   [revisión independiente](revision-plan-ejecucion.md): reviews encadenadas,
    base y dependencias, refs concurrentes, recuperación, findings históricos y
    verificaciones eliminadas. Reproducir cuando sea necesario y corregir los
    fallos confirmados; una hipótesis de inspección no es una reproducción.
@@ -407,16 +407,16 @@ real; no marcar como implementada una fase antes de sus comprobaciones.
   reproducibles sin afirmar que demuestran la ausencia de todas las carreras.
 
 Inspeccionar las aserciones y resultados concretos, no solo el total de tests.
-[investigacion-riesgos-delivery-resultados](history/investigacion-riesgos-delivery-resultados.md)
+[investigacion-riesgos-delivery-resultados](investigacion-riesgos-delivery-resultados.md)
 reprodujo la colisión de findings, el impacto desconocido sin baseline y la
 concurrencia de suites con estados independientes; delimita fixtures, mocks y
 variantes no ensayadas. No se afirma que haya probado un cierre completo ni una
-recuperación general. [delivery-concurrency-results](history/delivery-concurrency-results.md) observó
+recuperación general. [delivery-concurrency-results](delivery-concurrency-results.md) observó
 serialización en estado compartido y colisión de refs con estados independientes,
 pero no acreditó publicación final de B ni ausencia de otras carreras.
-[data-stacks-results](history/data-stacks-results.md),
-[finding-dependencies-results](history/finding-dependencies-results.md),
-[approval-provenance-results](history/approval-provenance-results.md) y
+[data-stacks-results](data-stacks-results.md),
+[finding-dependencies-results](finding-dependencies-results.md),
+[approval-provenance-results](approval-provenance-results.md) y
 [coverage-matrix](coverage-matrix.md) describen otras observaciones y límites.
 
 **Aceptación global:** decisiones acordadas reflejadas en modelo, skills y

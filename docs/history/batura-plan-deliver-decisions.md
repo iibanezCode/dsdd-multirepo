@@ -228,7 +228,7 @@ de reproducción, salvo que su informe indique otra cosa.
 
 Se revisaron las dos tablas de la comparación de `plan` y, posteriormente, se
 completó el contraste documental y estático de `deliver` recogido en
-[history/contraste-delivery-batura.md](history/contraste-delivery-batura.md). El contraste
+[history/contraste-delivery-batura.md](contraste-delivery-batura.md). El contraste
 identifica tareas técnicas y fixtures pendientes; no demuestra equivalencia
 universal ni ejecución real. No reabrir decisiones ya acordadas salvo conflicto
 real o petición de la persona.

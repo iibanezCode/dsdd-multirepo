@@ -19,7 +19,7 @@ uv run --script scripts/show.py --root /path/to/docs --propose REF --task T01
 uv run --script scripts/show.py --root /path/to/docs CORE-001 CORE-R01
 ```
 
-See the [workflow helper formats](docs/workflow.md). The [remaining work plan](docs/remaining-work-plan.md) tracks pending implementation and verification.
+See the [workflow helper formats](docs/workflow.md). The [remaining work plan](docs/history/remaining-work-plan.md) tracks pending implementation and verification.
 
 Run the fixture tests with PyYAML installed:
 

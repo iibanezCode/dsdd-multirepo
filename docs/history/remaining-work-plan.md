@@ -3,7 +3,7 @@
 **Actualización de implementación.** Este documento conserva decisiones y
 contexto histórico; las precisiones posteriores figuran en el
 [plan de ejecución](plan-ejecucion-plan-delivery.md), el contrato operativo en
-[modelo de datos](../reference/data-model.md), y los resultados y límites
+[modelo de datos](../../reference/data-model.md), y los resultados y límites
 verificados en [el checkpoint](implementation-risk-checkpoint.md). Entre esas
 precisiones, la task se verifica con pruebas automáticas; delivery admite
 omisiones manuales y aceptación explícita de fallos concretos, y requiere
@@ -11,7 +11,7 @@ confirmaciones separadas de selección y cierre. Ninguna referencia a trabajo
 pendiente de este documento demuestra por sí sola que ya se haya completado.
 
 
-**Estado y alcance.** El checkout DSDD `4f98dad` ya contiene el flujo local y las skills; no se ha acreditado aquí que todos los criterios del plan original estén completos. Este documento reúne el trabajo pendiente del harness: centralización, seguridad de publicación y verificación con productos de ejemplo. Los documentos anteriores se conservan como histórico: [plan general](../../FitOS/.history/DSDD-implementation-plan.md) y [plan anterior de suites y entrega](../.history/centralize-test-suites-plan.md). Sus requisitos que se opongan a las decisiones de este documento quedan sustituidos, en particular las suites por repo, la reutilización parcial al cambiar puntos y la aceptación de candidatos con reversiones verificadas. No se consideran completadas las tareas de este plan hasta disponer de su evidencia.
+**Estado y alcance.** El checkout DSDD `4f98dad` ya contiene el flujo local y las skills; no se ha acreditado aquí que todos los criterios del plan original estén completos. Este documento reúne el trabajo pendiente del harness: centralización, seguridad de publicación y verificación con productos de ejemplo. Los documentos anteriores se conservan como histórico: plan general (fuera del repo) y plan anterior de suites y entrega (fuera del repo). Sus requisitos que se opongan a las decisiones de este documento quedan sustituidos, en particular las suites por repo, la reutilización parcial al cambiar puntos y la aceptación de candidatos con reversiones verificadas. No se consideran completadas las tareas de este plan hasta disponer de su evidencia.
 
 **Punto de partida acordado.** El nuevo modelo parte de cero desde una ejecución nueva de setup y un directorio de estado nuevo. No hay proposals, task plans, operations ni registros de contratos previos que migrar; actualizar los fixtures al nuevo contrato. Esto no autoriza a sobrescribir trabajo ni checkouts existentes al preparar el piloto.
 

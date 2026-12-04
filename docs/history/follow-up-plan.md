@@ -3,7 +3,7 @@
 **Actualización de implementación.** Este documento conserva decisiones y
 contexto histórico; las precisiones posteriores figuran en el
 [plan de ejecución](plan-ejecucion-plan-delivery.md), el contrato operativo en
-[modelo de datos](../reference/data-model.md), y los resultados y límites
+[modelo de datos](../../reference/data-model.md), y los resultados y límites
 verificados en [el checkpoint](implementation-risk-checkpoint.md). Entre esas
 precisiones, la task se verifica con pruebas automáticas; delivery admite
 omisiones manuales y aceptación explícita de fallos concretos, y requiere
@@ -14,7 +14,7 @@ pendiente de este documento demuestra por sí sola que ya se haya completado.
 ## Alcance y estado
 
 Este documento empieza a concretar el trabajo posterior al
-[plan pendiente](remaining-work-plan.md) y al [piloto](history/pilot-verification.md).
+[plan pendiente](remaining-work-plan.md) y al [piloto](pilot-verification.md).
 Las decisiones ya acordadas en el plan anterior siguen vigentes, en particular
 D01 sobre recálculo y confirmación de delivery. Las observaciones del piloto no
 acreditan por sí solas todos sus criterios.

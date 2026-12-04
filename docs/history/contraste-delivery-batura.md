@@ -8,7 +8,7 @@ el plugin Batura Quality 0.6.0 instalado en
 `~/.claude/plugins/cache/batura/batura-quality/0.6.0`, en particular
 `skills/deliver/{SKILL,automated,manual,closing}.md`, `reference/data-model.md`
 §4.14 y `scripts/matrix.py`; el código, skills, pruebas e informes actuales de
-DSDD; y [las decisiones posteriores](../batura-plan-deliver-decisions.md).
+DSDD; y [las decisiones posteriores](batura-plan-deliver-decisions.md).
 
 Se revisaron archivos y aserciones; **no se ejecutaron pruebas nuevas ni se
 usaron productos reales**. El árbol de DSDD tiene cambios locales: no atribuir
