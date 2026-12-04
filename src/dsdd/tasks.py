@@ -725,10 +725,7 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
 
 
 def implement(product: Product, store: Store, operation: dict, ref: str, task: str, repo: str,
-              *, retry: bool, selected_phase: str | None = None, new_verification: bool = False,
-              manual_parts: list[dict] | None = None):
-    if manual_parts:
-        raise Invalid("Manual results are delivery validation and cannot verify a task")
+              *, retry: bool, selected_phase: str | None = None, new_verification: bool = False):
     specs_sha = operation.setdefault("configuration_specs_sha", product.docs.head())
     store.save_operation(operation)
     current_actor = workspace.at_commit(product, product.docs.head()).actor

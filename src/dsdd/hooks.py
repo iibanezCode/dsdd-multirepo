@@ -120,8 +120,7 @@ def _remember(key: str, messages: list[str]) -> None:
     atomic(location / "diagnostics.json", json.dumps(data, sort_keys=True).encode())
 
 
-def edit_diagnostics(root: Path | None, path: Path, *, dedupe: bool = True,
-                     session: str | None = None) -> list[str]:
+def edit_diagnostics(root: Path | None, path: Path, *, session: str | None = None) -> list[str]:
     """Parse a spec or proposal delta after an edit and return new diagnostics.
 
     Drafts are allowed to be incomplete.  The function only reports the shared
@@ -144,8 +143,6 @@ def edit_diagnostics(root: Path | None, path: Path, *, dedupe: bool = True,
         messages = [f"{item.scope}: {item.code}: {item.message}" for item in document.diagnostics]
     except (OSError, UnicodeError, Invalid) as error:
         messages = [f"{name}: unable to read the draft: {error}"]
-    if not dedupe:
-        return messages
     key = _cache_key(root, path, session)
     if _previous(key) == messages:
         return []
@@ -230,30 +227,34 @@ def merge_claude(settings: dict, command: str) -> tuple[dict, bool]:
     return data, changed
 
 
-def install_claude(path: Path, command: str) -> bool:
+def install_claude(path: Path, command: str, *, dry_run: bool = False) -> bool:
     """Merge the hook into a Claude settings file without replacing existing data."""
     try:
         settings = json.loads(path.read_bytes()) if path.is_file() else {}
     except ValueError as error:
         raise Invalid(f"Invalid Claude settings JSON: {path}") from error
     data, changed = merge_claude(settings, command)
-    if changed:
+    if changed and not dry_run:
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic(path, (json.dumps(data, indent=2, sort_keys=False) + "\n").encode())
     return changed
 
 
-def install_opencode(root: Path, template: Path) -> Path | None:
+def opencode_plugin(root: Path) -> Path:
+    return root / ".opencode" / "plugins" / "dsdd-hooks.js"
+
+
+def install_opencode(root: Path, content: str) -> Path | None:
     """Create the OpenCode plugin only when it is absent; never overwrite it."""
-    plugin = root / ".opencode" / "plugins" / "dsdd-hooks.js"
+    plugin = opencode_plugin(root)
     if plugin.exists():
         return None
     plugin.parent.mkdir(parents=True, exist_ok=True)
-    plugin.write_text(template.read_text())
+    plugin.write_text(content)
     return plugin
 
 
 __all__ = [
     "PROTECTED", "check_edit", "claude_event", "edit_diagnostics", "install_claude",
-    "install_opencode", "merge_claude", "product_root", "session_notice",
+    "install_opencode", "merge_claude", "opencode_plugin", "product_root", "session_notice",
 ]

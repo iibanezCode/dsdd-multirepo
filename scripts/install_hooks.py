@@ -44,31 +44,18 @@ def main(argv: list[str]) -> int:
     try:
         if args.claude_settings:
             command = _claude_command()
-            if args.dry_run:
-                try:
-                    current = json.loads(args.claude_settings.read_bytes()) if args.claude_settings.is_file() else {}
-                except ValueError as error:
-                    raise DSDDError(f"Invalid Claude settings JSON: {args.claude_settings}") from error
-                _, changed = hooks.merge_claude(current, command)
-                result["claude"] = {"path": str(args.claude_settings), "changed": changed,
-                                    "command": command}
-            else:
-                changed = hooks.install_claude(args.claude_settings, command)
-                result["claude"] = {"path": str(args.claude_settings), "changed": changed,
-                                    "command": command}
+            changed = hooks.install_claude(args.claude_settings, command, dry_run=args.dry_run)
+            result["claude"] = {"path": str(args.claude_settings), "changed": changed,
+                                "command": command}
         if args.opencode_root:
-            plugin = args.opencode_root / ".opencode" / "plugins" / "dsdd-hooks.js"
-            template = ROOT / "scripts" / "opencode_plugin.js"
-            content = _render_plugin(template, args.opencode_root)
+            plugin = hooks.opencode_plugin(args.opencode_root)
+            content = _render_plugin(ROOT / "scripts" / "opencode_plugin.js", args.opencode_root)
             if args.dry_run:
                 result["opencode"] = {"path": str(plugin), "changed": not plugin.exists(),
                                       "content": content}
-            elif plugin.exists():
-                result["opencode"] = {"path": str(plugin), "changed": False}
             else:
-                plugin.parent.mkdir(parents=True, exist_ok=True)
-                plugin.write_text(content)
-                result["opencode"] = {"path": str(plugin), "changed": True}
+                result["opencode"] = {"path": str(plugin),
+                                      "changed": hooks.install_opencode(args.opencode_root, content) is not None}
     except DSDDError as error:
         print(str(error), file=sys.stderr)
         return error.exit_code

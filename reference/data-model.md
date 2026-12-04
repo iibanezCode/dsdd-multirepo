@@ -286,8 +286,8 @@ Each finding has an ID, summary, evidence, repo, task, source commit, affected
 task/repo pairs, blocking flag, actor and optional phase. Proposal review records
 its decision, reason and actor in the frozen agreement. New finding IDs use a
 random UUID and each new finding commit has its own ref under
-`refs/dsdd/findings/<proposal>/<task>/<repo>/`. The query also reads legacy
-archive refs and restart snapshots. Distinct records with the same ID block
+`refs/dsdd/findings/<proposal>/<task>/<repo>/`. The query also reads restart
+snapshots. Distinct records with the same ID block
 finding queries with an ambiguity diagnostic; existing records are not
 rewritten or automatically assigned to historical decisions.
 CLI task planning, implementation and finding writes use a shared cooperative

@@ -55,7 +55,6 @@ def _parser():
         if name == "implement":
             command.add_argument("--retry", action="store_true")
             command.add_argument("--new-verification", action="store_true")
-            command.add_argument("--manual", type=Path, help="legacy task input; manual validation belongs to delivery")
             command.add_argument("--phase")
         if name == "integrate":
             command.add_argument("--approve")
@@ -175,8 +174,7 @@ def _dispatch(args, product, cwd, store, operation):
             if command == "implement":
                 return tasks.implement(product, store, operation, args.proposal, args.task, args.repo,
                                        retry=args.retry, selected_phase=args.phase,
-                                       new_verification=args.new_verification,
-                                       manual_parts=_list(path(args.manual), "manual"))
+                                       new_verification=args.new_verification)
             return tasks.finding(product, store, args.proposal, args.task, args.repo, summary=args.summary,
                                  evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()),
                                  phase=args.phase)
@@ -225,8 +223,8 @@ def _run(parser, args, argv, store):
             if args.retry and resumed.command in {"implement", "deliver"}:
                 resumed.retry = True
             if args.manual is not None:
-                if resumed.command not in {"implement", "deliver"}:
-                    raise Invalid("Manual results apply only to implementation or delivery")
+                if resumed.command != "deliver":
+                    raise Invalid("Manual results apply only to delivery")
                 resumed.manual = args.manual.resolve()
             return _operation(resumed, product, cwd, store, record)
     product = None if args.command == "setup" else workspace.discover(cwd, store, explicit=args.root)

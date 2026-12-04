@@ -143,12 +143,11 @@ class HookTests(unittest.TestCase):
         self.assertTrue((self.root / ".opencode" / "plugins" / "dsdd-hooks.js").is_file())
 
     def test_opencode_installer_does_not_overwrite(self):
-        template = self.home / "plugin.js"
-        template.write_text("export const DsddHooks = async () => ({})\n")
-        installed = hooks.install_opencode(self.root, template)
+        content = "export const DsddHooks = async () => ({})\n"
+        installed = hooks.install_opencode(self.root, content)
         self.assertEqual(installed, self.root / ".opencode" / "plugins" / "dsdd-hooks.js")
         installed.write_text("custom")
-        self.assertIsNone(hooks.install_opencode(self.root, template))
+        self.assertIsNone(hooks.install_opencode(self.root, content))
         self.assertEqual(installed.read_text(), "custom")
 
 

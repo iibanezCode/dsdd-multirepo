@@ -360,7 +360,6 @@ def findings(product: Product, proposal: Proposal) -> dict[str, dict]:
         filename = f"{task_prefix(proposal.id, task)}/findings.yaml"
         repo = product.resolve_repo(name)
         sources = [repo.head(), git.resolve(repo.path, task_ref(proposal.id, task), required=False)]
-        sources.extend(git.refs(repo.path, f"refs/dsdd/archived/{proposal.id}/{task}/").values())
         sources.extend(git.refs(repo.path, f"refs/dsdd/findings/{proposal.id}/{task}/{name}/").values())
         sources.extend(git.refs(repo.path, f"refs/dsdd/snapshots/{proposal.id}/{task}/{name}/").values())
         for sha in dict.fromkeys(filter(None, sources)):
