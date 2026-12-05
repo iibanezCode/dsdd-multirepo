@@ -132,6 +132,7 @@ terminal. The following fields are the primary interface for integrations.
 | Command | Response fields |
 | --- | --- |
 | `status` | `product`, optional `proposal`, `task`, and `repo` scope, `harness`, `spec_modules`, `tasks`, `operations`, `actions`, `recommended`, and `findings`. `harness` reports `recorded` and `executed` values and an informational `version_changed` flag. An action has `id`, `command`, and `reason`. |
+| `snapshot` | Experimental read-only progress snapshot; see [snapshot contract](snapshot.md). |
 | `validate` | `product`, `valid`, `diagnostics`, and `actions`. A diagnostic has `code`, `message`, `scope`, and `severity`. |
 | `show.py` | The requested ID, spec-module, proposal, or local plan. A proposal item includes `revision`, `change`, and the resulting `text`. Removed items have empty text. |
 | `integrate` | `state`, `repo`, `proposal`, `task`, `destination`, `source_sha`, `destination_sha`, `approval`, and `files`. A successful integration also includes `commit` and `approved_by`. |

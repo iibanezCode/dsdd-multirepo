@@ -1,0 +1,177 @@
+{
+  "schema": {
+    "name": "dsdd.snapshot",
+    "version": 0,
+    "experimental": true
+  },
+  "generated_at": "2026-12-05T04:31:15.059613+00:00",
+  "duration_ms": 371,
+  "harness": {
+    "version": "0.1.0",
+    "local_changes": true,
+    "commit": "8b2a58b5ae3cf92352866833d7c455b54770070e",
+    "dirty_hash": "b69fd53e1fb31dcf7baa6614986e7a1201f8faa6a60cc990cfc1f6eaa7217d4f"
+  },
+  "product": {
+    "name": "fixture",
+    "root": "/private/tmp/dsdd-visual-f0/small3/docs",
+    "docs_repo": "docs",
+    "actor": "Release owner",
+    "repos": [
+      "server",
+      "client"
+    ]
+  },
+  "consistency": {
+    "checked": false
+  },
+  "components": {
+    "product": {
+      "status": "ok",
+      "errors": []
+    },
+    "proposals": {
+      "status": "ok",
+      "errors": []
+    },
+    "tasks": {
+      "status": "ok",
+      "errors": []
+    },
+    "sprints": {
+      "status": "ok",
+      "errors": []
+    },
+    "plans": {
+      "status": "not-implemented",
+      "errors": []
+    },
+    "findings": {
+      "status": "not-implemented",
+      "errors": []
+    },
+    "operations": {
+      "status": "not-implemented",
+      "errors": []
+    },
+    "drafts": {
+      "status": "not-implemented",
+      "errors": []
+    }
+  },
+  "proposals": [
+    {
+      "id": "alpha",
+      "status": "ok",
+      "title": "alpha proposal",
+      "opened": "2026-12-05",
+      "revision": "c4e83c77b25b3dc36f51afe9cbb64b0b0d97ac97",
+      "sprints": [
+        {
+          "id": "implicit",
+          "implicit": true,
+          "integrated": 0,
+          "total": 4,
+          "cancelled": 0,
+          "ready_to_test": false,
+          "note": null
+        }
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "key": "alpha/T01/server",
+      "proposal": "alpha",
+      "id": "T01",
+      "repo": "server",
+      "title": "ALPHA task 1",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": null,
+      "blockers_incomplete": true,
+      "action": null,
+      "action_unknown": true,
+      "phases": null
+    },
+    {
+      "key": "alpha/T02/client",
+      "proposal": "alpha",
+      "id": "T02",
+      "repo": "client",
+      "title": "ALPHA task 2",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": null,
+      "blockers_incomplete": true,
+      "action": null,
+      "action_unknown": true,
+      "phases": null
+    },
+    {
+      "key": "alpha/T03/server",
+      "proposal": "alpha",
+      "id": "T03",
+      "repo": "server",
+      "title": "ALPHA task 3",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": null,
+      "blockers_incomplete": true,
+      "action": null,
+      "action_unknown": true,
+      "phases": null
+    },
+    {
+      "key": "alpha/T04/client",
+      "proposal": "alpha",
+      "id": "T04",
+      "repo": "client",
+      "title": "ALPHA task 4",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": null,
+      "blockers_incomplete": true,
+      "action": null,
+      "action_unknown": true,
+      "phases": null
+    },
+    {
+      "key": "alpha/T01/server",
+      "proposal": "alpha",
+      "id": "T01",
+      "repo": "server",
+      "title": "ALPHA task 1",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": null,
+      "blockers_incomplete": true,
+      "action": null,
+      "action_unknown": true,
+      "phases": null
+    }
+  ],
+  "findings": null,
+  "operations": null,
+  "opening": null
+}

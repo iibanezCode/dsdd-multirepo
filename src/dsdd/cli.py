@@ -84,6 +84,8 @@ def _parser():
         if name == "status":
             query.add_argument("--next", action="store_true")
 
+    commands.add_parser("snapshot", help="read an experimental progress snapshot")
+
     resume = commands.add_parser("resume")
     resume.add_argument("operation")
     resume.add_argument("--answer")
@@ -132,7 +134,7 @@ def _list(path, key):
 
 
 def _read_only(args):
-    return (args.command in {"status", "validate"}
+    return (args.command in {"status", "validate", "snapshot"}
             or args.command == "setup" and (not args.manifest or args.preview_update)
             or args.command == "specs" and not args.spec_module
             or args.command == "integrate" and not args.approve
@@ -144,6 +146,9 @@ def _dispatch(args, product, cwd, store, operation):
         return (cwd / source).resolve() if source is not None else None
 
     command = args.command
+    if command == "snapshot":
+        from . import snapshot
+        return snapshot.run(product)
     if command == "setup":
         location = path(args.root) or cwd
         if not args.manifest:
@@ -194,6 +199,15 @@ def _dispatch(args, product, cwd, store, operation):
 
 def _run(parser, args, argv, store):
     cwd = Path.cwd()
+    if args.command == "snapshot":
+        try:
+            product = workspace.discover(cwd, store, explicit=args.root)
+            workspace.require_external_state(product, store)
+            return _dispatch(args, product, cwd, store, None)
+        except (DSDDError, OSError, UnicodeError):
+            raise
+        except Exception as error:
+            return {"error": f"internal error: {error}", "exit_code": 4}
     if args.command == "resume":
         record = store.operation(args.operation)
         if record["state"] == "complete":
@@ -268,6 +282,9 @@ def _operation(args, product, cwd, store, record):
 
 
 def _print(result, command, structured):
+    if command == "snapshot":
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return
     if structured:
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return

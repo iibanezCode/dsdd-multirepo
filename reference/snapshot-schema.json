@@ -1,0 +1,499 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DSDD snapshot v0 experimental",
+  "type": "object",
+  "required": [
+    "schema",
+    "generated_at",
+    "duration_ms",
+    "harness",
+    "product",
+    "consistency",
+    "components",
+    "proposals",
+    "tasks",
+    "findings",
+    "operations",
+    "opening"
+  ],
+  "properties": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "name",
+        "version",
+        "experimental"
+      ],
+      "properties": {
+        "name": {
+          "const": "dsdd.snapshot"
+        },
+        "version": {
+          "const": 0
+        },
+        "experimental": {
+          "const": true
+        }
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "harness": {
+      "type": "object",
+      "required": [
+        "version",
+        "commit",
+        "local_changes",
+        "dirty_hash"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "local_changes": {
+          "type": "boolean"
+        },
+        "dirty_hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "product": {
+      "type": "object",
+      "required": [
+        "name",
+        "root",
+        "docs_repo",
+        "actor",
+        "repos"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "docs_repo": {
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "repos": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "consistency": {
+      "type": "object",
+      "required": [
+        "checked"
+      ],
+      "properties": {
+        "checked": {
+          "const": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "components": {
+      "type": "object",
+      "required": [
+        "product",
+        "proposals",
+        "tasks",
+        "sprints",
+        "plans",
+        "findings",
+        "operations",
+        "drafts"
+      ],
+      "properties": {
+        "product": {
+          "$ref": "#/$defs/component"
+        },
+        "proposals": {
+          "$ref": "#/$defs/component"
+        },
+        "tasks": {
+          "$ref": "#/$defs/component"
+        },
+        "sprints": {
+          "$ref": "#/$defs/component"
+        },
+        "plans": {
+          "$ref": "#/$defs/unimplemented"
+        },
+        "findings": {
+          "$ref": "#/$defs/unimplemented"
+        },
+        "operations": {
+          "$ref": "#/$defs/unimplemented"
+        },
+        "drafts": {
+          "$ref": "#/$defs/unimplemented"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "proposals": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "error"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "opened": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "sprints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/sprint"
+            }
+          },
+          "error": {
+            "$ref": "#/$defs/error"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "title",
+              "opened",
+              "revision",
+              "sprints"
+            ],
+            "properties": {
+              "status": {
+                "const": "ok"
+              }
+            }
+          },
+          {
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "status": {
+                "const": "error"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "tasks": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "x-uniqueBy": "key",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "proposal",
+          "id",
+          "repo",
+          "title",
+          "status",
+          "state",
+          "commit",
+          "priority",
+          "depends_on",
+          "sprint",
+          "blockers",
+          "blockers_incomplete",
+          "action",
+          "action_unknown",
+          "phases"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "proposal": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "repo": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "error"
+            ]
+          },
+          "state": {
+            "enum": [
+              "pending",
+              "planning",
+              "draft",
+              "planned",
+              "implementing",
+              "implemented",
+              "integrated",
+              "cancelled",
+              null
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "priority": {
+            "type": "integer"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sprint": {
+            "type": "string"
+          },
+          "error": {
+            "$ref": "#/$defs/error"
+          },
+          "blockers": {
+            "type": "null"
+          },
+          "blockers_incomplete": {
+            "const": true
+          },
+          "action": {
+            "type": "null"
+          },
+          "action_unknown": {
+            "const": true
+          },
+          "phases": {
+            "type": "null"
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "status": {
+                "const": "ok"
+              },
+              "state": {
+                "enum": [
+                  "pending",
+                  "planning",
+                  "draft",
+                  "planned",
+                  "implementing",
+                  "implemented",
+                  "integrated",
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          {
+            "required": [
+              "error"
+            ],
+            "properties": {
+              "status": {
+                "const": "error"
+              },
+              "state": {
+                "type": "null"
+              },
+              "commit": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      },
+      "x-identityBy": [
+        "proposal",
+        "id",
+        "repo"
+      ]
+    },
+    "findings": {
+      "type": "null"
+    },
+    "operations": {
+      "type": "null"
+    },
+    "opening": {
+      "type": "null"
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "component",
+        "scope",
+        "message",
+        "retryable"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+        },
+        "component": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "status",
+        "errors"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "ok",
+            "error",
+            "not-implemented"
+          ]
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/error"
+          }
+        }
+      }
+    },
+    "sprint": {
+      "type": "object",
+      "required": [
+        "id",
+        "implicit",
+        "integrated",
+        "total",
+        "cancelled",
+        "ready_to_test",
+        "note"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "implicit": {
+          "type": "boolean"
+        },
+        "integrated": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "total": {
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "integer"
+        },
+        "ready_to_test": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "unimplemented": {
+      "type": "object",
+      "required": [
+        "status",
+        "errors"
+      ],
+      "properties": {
+        "status": {
+          "const": "not-implemented"
+        },
+        "errors": {
+          "type": "array",
+          "maxItems": 0
+        }
+      }
+    }
+  }
+}
