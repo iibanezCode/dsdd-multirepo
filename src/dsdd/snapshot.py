@@ -162,7 +162,12 @@ def run(product):
                    'depends_on': definition.get('depends_on', []), 'sprint': membership[tid, repo],
                    'blockers': None, 'blockers_incomplete': True, 'action': None, 'action_unknown': True, 'phases': None}
             try:
-                row['state'], row['commit'] = tasks.task_status(product, proposal, tid, product.resolve_repo(repo))
+                repository = product.resolve_repo(repo)
+                row['state'], row['commit'] = tasks.task_status(product, proposal, tid, repository)
+                if row['state'] == 'planning' and row['commit'] is not None:
+                    plan = tasks.record_path(proposal.id, tid)
+                    if plan in git.files(repository.path, row['commit'], plan):
+                        raise Invalid('Task plan has no state')
                 if row['state'] not in {'pending', 'planning', 'draft', 'planned', 'implementing', 'implemented', 'integrated', 'cancelled'}:
                     raise Invalid(f'Unknown task state: {row["state"]}')
             except KeyError as exc:

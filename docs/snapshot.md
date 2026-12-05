@@ -10,7 +10,7 @@ Plans, findings, operations and drafts are `not-implemented`. Task blockers, act
 
 Each task key is `<proposal>/<id>/<repo>`, unique across the result. Proposals expose title, opened date, revision and sprints; task rows expose title, state, commit, priority, dependencies and sprint membership. Repositories follow manifest order. Components contain `status` and `errors`; each error has `code`, `component`, `scope`, `message` (at most 2000 characters) and boolean `retryable`. Errors are scoped to a proposal, task or release so a reader can retain its previous view of the affected unit. `generated_at` is UTC and `duration_ms` is an integer.
 
-A plan mapping with a missing or unknown state is a task error, and a frozen proposal without its base is a proposal error. The current harness can raise `KeyError` while reading these particular malformed mappings; snapshot recognizes those cases only at the corresponding existing function and missing local field. Unrelated programming exceptions still reach the global internal-error boundary.
+An empty plan mapping or a plan mapping with a missing or unknown state is a task error, and a frozen proposal without its base is a proposal error. The current harness can raise `KeyError` while reading these particular malformed mappings; snapshot recognizes those cases only at the corresponding existing function and missing local field. Unrelated programming exceptions still reach the global internal-error boundary.
 
 | Source failure | Retryable |
 | --- | --- |
@@ -22,4 +22,4 @@ A plan mapping with a missing or unknown state is a task error, and a frozen pro
 
 ## Consistency and moving reads
 
-F1 does not guarantee consistency: `consistency` is exactly `{"checked": false}`. Discovery, `product.docs.head`, `proposals.frozen` and `tasks.task_status` read moving refs; the latter also reads task plans and integration heads. No refs are pinned across the complete snapshot. F0 S6 observed mixed reads while a finding changed and failures on truncated operation JSON; F1 does not read operation records, and F3 must address consistency across sources. No value should be treated as an atomic view.
+F1 does not guarantee consistency: `consistency` is exactly `{"checked": false}`. Discovery, `product.docs.head`, `proposals.frozen` and `tasks.task_status` read moving refs; the latter also reads task plans and integration heads. For a planning task, snapshot lists the task commit tree to distinguish an absent plan from an empty mapping; it does not read plan content directly. No refs are pinned across the complete snapshot. F0 S6 observed mixed reads while a finding changed and failures on truncated operation JSON; F1 does not read operation records, and F3 must address consistency across sources. No value should be treated as an atomic view.
