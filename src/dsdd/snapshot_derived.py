@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import shlex
 
-from . import git, proposals, tasks, queries, snapshot_shapes as shapes
+from . import git, proposals, tasks, queries, snapshot_shapes as shapes, snapshot_state
 from .errors import DSDDError, Invalid
 from .publish import read_mapping
 
@@ -114,7 +114,7 @@ def _operations(product,store,result,rows,report):
     now=datetime.fromisoformat(result['generated_at']); complete=True
     for path in paths:
         try:
-            data=json.loads(path.read_text());shapes.expect(data,dict,path.name)
+            data=json.loads(snapshot_state.read_text(path));shapes.expect(data,dict,path.name)
             for k in ('id','command','updated','state'): shapes.field(data,k,str,path.name,required=True,nonempty=True)
             shapes.strings(data.get('args'),f'{path.name}.args')
             if 'product' not in data: raise Invalid(f'{path.name}.product: required')
@@ -159,7 +159,7 @@ def _drafts(product,store,result,delivered,head,report):
         ref=path.stem
         if ref in frozen or ref in delivered:continue
         try:
-            data=json.loads(path.read_text());shapes.expect(data,dict,path.name);agreement=shapes.field(data,'agreement',dict,path.name,required=True);title=shapes.field(agreement,'title',str,path.name+'.agreement',required=True)
+            data=json.loads(snapshot_state.read_text(path));shapes.expect(data,dict,path.name);agreement=shapes.field(data,'agreement',dict,path.name,required=True);title=shapes.field(agreement,'title',str,path.name+'.agreement',required=True)
             result['opening'].append({'ref':ref,'status':'ok','title':title,'updated_at':datetime.fromtimestamp(path.stat().st_mtime,timezone.utc).isoformat()})
         except (json.JSONDecodeError,DSDDError,OSError,UnicodeError) as exc:
             error=report('draft-unreadable','drafts','draft/'+ref,Invalid(f'{path.name}: {exc}') if not isinstance(exc,OSError) else exc)

@@ -30,6 +30,10 @@ def validate(value, schema, root=None, path='$'):
             except ValueError: pass
         if matches!=1: raise ValueError(path+': oneOf')
     if isinstance(value,dict):
+        if schema.get('x-consistency-invariants'):
+            if len(value.get('attempt_ms', [])) != value.get('attempts'): raise ValueError(path+': consistency count')
+            if value.get('stable') is True and value.get('changed'): raise ValueError(path+': stable changed')
+            if value.get('stable') is False and not value.get('changed'): raise ValueError(path+': unstable unchanged')
         if schema.get('x-f2-invariants'):
             if (value.get('blockers') is None) != value.get('blockers_incomplete'): raise ValueError(path+': blockers invariant')
             if value.get('action_unknown') and value.get('action') is not None: raise ValueError(path+': action invariant')
@@ -42,6 +46,7 @@ def validate(value, schema, root=None, path='$'):
             if spec is False: raise ValueError(path+'.'+k+': additionalProperties')
             if isinstance(spec,dict): validate(v,spec,root,path+'.'+k)
     if isinstance(value,list):
+        if 'minItems' in schema and len(value)<schema['minItems']: raise ValueError(path+': minItems')
         if 'maxItems' in schema and len(value)>schema['maxItems']: raise ValueError(path+': maxItems')
         if schema.get('x-uniqueBy'):
             if any(not isinstance(v,dict) or schema['x-uniqueBy'] not in v for v in value): raise ValueError(path+': missing key')

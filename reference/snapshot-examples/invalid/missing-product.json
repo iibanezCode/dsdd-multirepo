@@ -13,7 +13,13 @@
     "dirty_hash": "b69fd53e1fb31dcf7baa6614986e7a1201f8faa6a60cc990cfc1f6eaa7217d4f"
   },
   "consistency": {
-    "checked": false
+    "checked": true,
+    "stable": true,
+    "attempts": 1,
+    "attempt_ms": [
+      0
+    ],
+    "changed": []
   },
   "components": {
     "product": {

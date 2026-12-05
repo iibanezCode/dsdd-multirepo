@@ -84,7 +84,9 @@ def _parser():
         if name == "status":
             query.add_argument("--next", action="store_true")
 
-    commands.add_parser("snapshot", help="read an experimental progress snapshot")
+    snapshot_parser = commands.add_parser("snapshot", help="read an experimental progress snapshot")
+    snapshot_parser.add_argument("--attempts", type=int, default=3, choices=range(1,11))
+    snapshot_parser.add_argument("--budget", type=int, default=30, choices=range(1,601))
 
     resume = commands.add_parser("resume")
     resume.add_argument("operation")
@@ -148,7 +150,7 @@ def _dispatch(args, product, cwd, store, operation):
     command = args.command
     if command == "snapshot":
         from . import snapshot
-        return snapshot.run(product, store)
+        return snapshot.run(product, store, attempts=args.attempts, budget=args.budget)
     if command == "setup":
         location = path(args.root) or cwd
         if not args.manifest:

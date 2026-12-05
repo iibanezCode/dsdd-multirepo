@@ -53,13 +53,13 @@ def _harness():
     return {**current, 'commit': commit, 'dirty_hash': h.hexdigest()}
 
 
-def run(product, store=None):
+def _read_once(product, store, harness):
     start = time.monotonic()
     components = {name: {'status': 'ok', 'errors': []}
                   for name in ('product', 'proposals', 'tasks', 'sprints', 'plans', 'findings', 'operations', 'drafts')}
     result = {'schema': {'name': 'dsdd.snapshot', 'version': 0, 'experimental': True},
               'generated_at': datetime.now(timezone.utc).isoformat(), 'duration_ms': 0,
-              'harness': _harness(), 'product': {'name': product.name, 'root': str(product.root),
+              'harness': harness, 'product': {'name': product.name, 'root': str(product.root),
               'docs_repo': product.docs.name, 'actor': product.actor,
               'repos': [name for name in product.repos if name != product.docs.name]},
               'consistency': {'checked': False}, 'components': components, 'proposals': [], 'tasks': [],
@@ -189,3 +189,31 @@ def run(product, store=None):
     enrich(product, store, result, {p.id:p for _, p, _ in loaded if p is not None}, delivered, head, report)
     result['duration_ms'] = int((time.monotonic()-start)*1000)
     return result
+
+
+def run(product, store=None, *, attempts=3, budget=30, consistency=True):
+    from .snapshot_consistency import Reader, CycleTimeout
+    start=time.monotonic();reader=Reader(product,store,start+budget)
+    try:
+        # Harness discovery is outside pinned reads, but its Git processes share the deadline.
+        original=git.run
+        try:
+            if consistency: git.run=reader.run
+            harness=_harness()
+        finally: git.run=original
+        if not consistency:
+            result=_read_once(product,store,harness)
+            result['consistency']={'checked':True,'stable':True,'attempts':1,'attempt_ms':[0],'changed':[]}
+            return result
+        times=[]
+        for number in range(attempts):
+            begin=time.monotonic();before,table,branches=reader.fingerprint()
+            with reader.pinned(table,branches): result=_read_once(product,store,harness)
+            after,_,_=reader.fingerprint();times.append(int((time.monotonic()-begin)*1000))
+            changed=sorted(k for k in before.keys() | after.keys() if before.get(k)!=after.get(k))
+            result['consistency']={'checked':True,'stable':not changed,'attempts':len(times),'attempt_ms':times[:],'changed':changed}
+            if not changed or number+1==attempts or time.monotonic()+times[-1]/1000>=reader.deadline:break
+        result['duration_ms']=int((time.monotonic()-start)*1000)
+        return result
+    except CycleTimeout:
+        return {'error':'snapshot cycle timed out','exit_code':5,'code':'cycle-timeout','retryable':True}

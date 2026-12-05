@@ -1,6 +1,6 @@
 # Experimental snapshot
 
-Run `workflow.py [--root DOCS] [--state-dir DIR] [--json] snapshot`. Output is always JSON. `reference/snapshot-schema.json` describes schema `dsdd.snapshot` version 0, experimental. Global failures use `error` and `exit_code`: invalid input 2, discovery failure 3, unexpected internal errors 4. A scoped source error returns exit 0 and preserves other available units. Messages are limited to 2000 characters.
+Run `workflow.py [--root DOCS] [--state-dir DIR] [--json] snapshot [--attempts N] [--budget SECONDS]`. Attempts default to 3 (range 1–10); the total budget defaults to 30 seconds (range 1–600). Exhaustion returns exit 5 with `code: cycle-timeout` and `retryable: true`. Output is always JSON. `reference/snapshot-schema.json` describes schema `dsdd.snapshot` version 0, experimental. Global failures use `error` and `exit_code`: invalid input 2, discovery failure 3, unexpected internal errors 4. A scoped source error returns exit 0 and preserves other available units. Messages are limited to 2000 characters.
 
 ## Sources and unknowns
 
@@ -27,8 +27,12 @@ Invalid data is non-retryable; operating-system errors and `Blocked` or Git fail
 
 `harness.commit` and `dirty_hash` are null outside a Git checkout. In a checkout, the hash includes staged and unstaged diffs plus names and contents of non-ignored untracked files. It does not lock files or refs.
 
-## Consistency and history
+## Pinned reads and their limits
 
-`consistency` is exactly `{"checked": false}`. F2 does not provide an atomic or coherent view. Discovery, docs HEAD, proposal and release data, task and integration refs, plans, findings refs, local operation files and draft files are read at different times without pinning; task state and blockers can disagree. F0 S6 observed mixed reads and truncated operation JSON. Consistency, retries and pinning are deferred to F3.
+Each attempt captures integration branches and DSDD refs, reads Git objects through that table, and then compares refs and local state file names, sizes and modification times. An observed change triggers a fresh attempt, up to `--attempts`; if the remaining budget is shorter than the last attempt, the last result is emitted unstable. Errors from discarded attempts are discarded. `consistency` reports `checked`, `stable`, `attempts`, `attempt_ms`, and the source labels that changed in the last attempt. A stable result means only that no change was observed between the two fingerprints: ABA changes and content rewritten with the same size and timestamp can be missed, so it is not an atomicity guarantee. State files are read live. Product discovery occurs before the attempts and a change to the registry triggers a retry without rediscovering the product.
 
-The F1 SHA `4bce55166cc33ab17bde01a1472682f35eaacb7b` emitted a narrower v0 subset: blockers, actions, phases, findings, operations and opening were unknown. F2 expands v0 because the schema is experimental; future consumers must pin a compatible version of the harness.
+Git children started by snapshot are bounded by the deadline, terminated as a process group on timeout and waited for. Filesystem reads and the initial product discovery are not individually cancellable; an unresponsive filesystem can exceed the nominal budget. Cache entries are in memory for one attempt only. `phases.ready` remains unknown; `blocked_by: null` means findings could not be read, and ambiguous historical findings remain retryable even when stable.
+
+## History
+
+The F1 SHA `4bce55166cc33ab17bde01a1472682f35eaacb7b` emitted a narrower v0 subset. F2 (`38823f6bda615ec8c5628fc6f9bf79bb6c0efc07`) supplied derived data and `consistency.checked=false`. F3 expands experimental v0 with the consistency object above; clients must pin a compatible harness and allow more than its configured budget before timing out.

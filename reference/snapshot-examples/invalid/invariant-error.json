@@ -23,7 +23,13 @@
     ]
   },
   "consistency": {
-    "checked": false
+    "checked": true,
+    "stable": true,
+    "attempts": 1,
+    "attempt_ms": [
+      0
+    ],
+    "changed": []
   },
   "components": {
     "product": {

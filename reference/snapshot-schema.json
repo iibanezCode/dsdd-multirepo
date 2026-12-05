@@ -108,14 +108,41 @@
     "consistency": {
       "type": "object",
       "required": [
-        "checked"
+        "checked",
+        "stable",
+        "attempts",
+        "attempt_ms",
+        "changed"
       ],
       "properties": {
         "checked": {
-          "const": false
+          "const": true
+        },
+        "stable": {
+          "type": "boolean"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "attempt_ms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(integration/|refs/|state/).+"
+          }
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "x-consistency-invariants": true
     },
     "components": {
       "type": "object",
