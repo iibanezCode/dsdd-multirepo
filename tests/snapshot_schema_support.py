@@ -44,5 +44,8 @@ def validate(value, schema, root=None, path='$'):
             if len(keys)!=len(set(keys)): raise ValueError(path+': duplicate key')
         if schema.get('x-identityBy'):
             for item in value:
-                if all(key in item for key in schema['x-identityBy']) and item.get('key')!='/'.join(item[k] for k in schema['x-identityBy']): raise ValueError(path+': identity')
+                if all(key in item for key in schema['x-identityBy']):
+                    parts=[item[k] for k in schema['x-identityBy']]
+                    if not all(isinstance(part,str) for part in parts): raise ValueError(path+': identity type')
+                    if item.get('key')!='/'.join(parts): raise ValueError(path+': identity')
         for item in value: validate(item,schema.get('items',{}),root,path+'[]')

@@ -18,3 +18,9 @@ class SnapshotSchemaTests(TestCase):
                         reasons={'missing-product':'required','wrong-type':'type','duplicate-key':'duplicate key','unsupported-version':'const','blockers-array':'type','missing-consistency':'required','component-status':'enum','error-missing-scope':'required'}
                         with self.assertRaisesRegex(ValueError,reasons[path.stem]): validate(value,schema)
                     else: validate(value,schema)
+
+    def test_non_string_identity_rejected_as_validation_error(self):
+        schema=json.loads((ROOT/'reference/snapshot-schema.json').read_text())
+        value=json.loads((ROOT/'reference/snapshot-examples/valid/implicit.json').read_text())
+        value['tasks'][0]['id']=1
+        with self.assertRaisesRegex(ValueError,'identity type'): validate(value,schema)
