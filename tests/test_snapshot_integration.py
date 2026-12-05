@@ -78,10 +78,11 @@ class SnapshotIntegrationTests(TestCase):
                 self.assertEqual({(t['proposal'],t['id'],t['repo']):(t['state'],t['commit']) for t in view['tasks']},by_key)
                 for t in view['tasks']:
                     self.assertIsNone(t['blockers']); self.assertIsNone(t['action']); self.assertIsNone(t['phases']); self.assertTrue(t['blockers_incomplete']); self.assertTrue(t['action_unknown'])
-                def corrupt(repo,path):
-                    before=git(repo,'rev-parse','HEAD'); target=repo/path; target.parent.mkdir(parents=True,exist_ok=True); target.write_text('broken: [unterminated\n'); git(repo,'add',str(path)); git(repo,'commit','-m','fixture malformed'); return before
-                for repo,path,component,scope in [(docs,Path('propose/beta/propose.yaml'),'proposals','proposal/beta'),(task_worktree,Path('docs/plans/alpha/T01/plan.yaml'),'tasks','task/alpha/T01/server'),(docs,Path('release/fault/release.yaml'),'proposals','release/fault')]:
-                    before=corrupt(repo,path)
+                def corrupt(repo,path,content):
+                    before=git(repo,'rev-parse','HEAD'); target=repo/path; target.parent.mkdir(parents=True,exist_ok=True); target.write_text(content); git(repo,'add',str(path)); git(repo,'commit','-m','fixture malformed'); return before
+                broken='broken: [unterminated\n'; task_path=Path('docs/plans/alpha/T01/plan.yaml')
+                for repo,path,component,scope,content in [(docs,Path('propose/beta/propose.yaml'),'proposals','proposal/beta',broken),(docs,Path('propose/beta/propose.yaml'),'proposals','proposal/beta','state: frozen\n'),(task_worktree,task_path,'tasks','task/alpha/T01/server',broken),(task_worktree,task_path,'tasks','task/alpha/T01/server','unrelated: value\n'),(task_worktree,task_path,'tasks','task/alpha/T01/server','state: mystery\n'),(docs,Path('release/fault/release.yaml'),'proposals','release/fault',broken)]:
+                    before=corrupt(repo,path,content)
                     try:
                         code,partial=invoke('snapshot'); self.assertEqual(code,0,partial); self.assertEqual(partial['components'][component]['errors'][0]['scope'],scope)
                         if scope.startswith('release/'): self.assertIsNone(partial['proposals']); self.assertIsNone(partial['tasks'])

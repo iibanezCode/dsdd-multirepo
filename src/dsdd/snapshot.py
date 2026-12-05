@@ -19,6 +19,42 @@ def _error(code, component, scope, exc):
             'retryable': isinstance(exc, (OSError, Blocked)) and not isinstance(exc, Invalid)}
 
 
+def _missing_task_state(error):
+    """Recognize the specific malformed mapping read by task_status, not arbitrary KeyError."""
+    trace = error.__traceback__
+    while trace and trace.tb_next:
+        trace = trace.tb_next
+    if not trace or error.args != ('state',):
+        return False
+    frame = trace.tb_frame
+    state = frame.f_locals.get('state')
+    return (frame.f_code is getattr(tasks.task_status, '__code__', None)
+            and isinstance(state, dict) and bool(state) and 'state' not in state)
+
+
+def _missing_proposal_base(error):
+    trace = error.__traceback__
+    while trace and trace.tb_next:
+        trace = trace.tb_next
+    if not trace or error.args != ('base',):
+        return False
+    frame = trace.tb_frame
+    data = frame.f_locals.get('data')
+    return (frame.f_code is getattr(proposals.frozen, '__code__', None)
+            and isinstance(data, dict) and 'base' not in data)
+
+
+def _validate_proposal_shape(proposal):
+    data = proposal.data
+    if not isinstance(data.get('title'), str) or not isinstance(data.get('tasks'), list):
+        raise Invalid('Proposal title or task list is invalid')
+    for task in data['tasks']:
+        if (not isinstance(task, dict) or any(not isinstance(task.get(k), str) for k in ('id', 'repo', 'title'))
+                or type(task.get('priority', 0)) is not int or not isinstance(task.get('depends_on', []), list)
+                or any(not isinstance(dep, str) for dep in task.get('depends_on', []))):
+            raise Invalid('Proposal task shape is invalid')
+
+
 def _harness():
     root = version.checkout()
     try:
@@ -90,6 +126,7 @@ def run(product):
         if ref in delivered: continue
         try:
             proposal = proposals.frozen(product, ref, at=head)
+            _validate_proposal_shape(proposal)
             opened = proposal.data.get('opened')
             try:
                 if not isinstance(opened, str): raise ValueError('missing opened date')
@@ -99,6 +136,11 @@ def run(product):
                 report('proposal-invalid-opened', 'proposals', 'proposal/'+ref, Invalid('Missing or invalid opened date'))
                 sort_key = (1, '', ref)
             loaded.append((sort_key, proposal, None))
+        except KeyError as exc:
+            if not _missing_proposal_base(exc):
+                raise
+            error = report('proposal-unreadable', 'proposals', 'proposal/'+ref, Invalid('Proposal has no base'))
+            loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
         except (DSDDError, OSError, UnicodeError) as exc:
             error = report('proposal-unreadable', 'proposals', 'proposal/'+ref, exc)
             loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
@@ -121,7 +163,15 @@ def run(product):
                    'blockers': None, 'blockers_incomplete': True, 'action': None, 'action_unknown': True, 'phases': None}
             try:
                 row['state'], row['commit'] = tasks.task_status(product, proposal, tid, product.resolve_repo(repo))
+                if row['state'] not in {'pending', 'planning', 'draft', 'planned', 'implementing', 'implemented', 'integrated', 'cancelled'}:
+                    raise Invalid(f'Unknown task state: {row["state"]}')
+            except KeyError as exc:
+                if not _missing_task_state(exc):
+                    raise
+                row['state'] = row['commit'] = None
+                row['status'] = 'error'; row['error'] = report('task-state-unreadable', 'tasks', 'task/'+key, Invalid('Task plan has no state'))
             except (DSDDError, OSError, UnicodeError) as exc:
+                row['state'] = row['commit'] = None
                 row['status'] = 'error'; row['error'] = report('task-state-unreadable', 'tasks', 'task/'+key, exc)
             states[tid, repo] = row['state']; result['tasks'].append(row)
         sprints = []

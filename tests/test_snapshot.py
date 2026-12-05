@@ -68,6 +68,16 @@ class SnapshotTests(TestCase):
         with mock.patch.object(snapshot.git,'files',side_effect=TypeError('bug')):
             with self.assertRaises(TypeError): snapshot.run(self.product())
 
+    def test_unrelated_key_error_is_not_converted_to_task_data(self):
+        product=self.product(); proposal=self.proposal()
+        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',return_value=proposal), mock.patch.object(snapshot.tasks,'task_status',side_effect=KeyError('state')):
+            with self.assertRaises(KeyError): snapshot.run(product)
+
+    def test_unrelated_key_error_is_not_converted_to_proposal_data(self):
+        product=self.product()
+        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',side_effect=KeyError('base')):
+            with self.assertRaises(KeyError): snapshot.run(product)
+
     def test_harness_hash_tracks_versioned_and_untracked_content(self):
         with TemporaryDirectory() as temporary:
             root=Path(temporary)

@@ -10,6 +10,8 @@ Plans, findings, operations and drafts are `not-implemented`. Task blockers, act
 
 Each task key is `<proposal>/<id>/<repo>`, unique across the result. Proposals expose title, opened date, revision and sprints; task rows expose title, state, commit, priority, dependencies and sprint membership. Repositories follow manifest order. Components contain `status` and `errors`; each error has `code`, `component`, `scope`, `message` (at most 2000 characters) and boolean `retryable`. Errors are scoped to a proposal, task or release so a reader can retain its previous view of the affected unit. `generated_at` is UTC and `duration_ms` is an integer.
 
+A plan mapping with a missing or unknown state is a task error, and a frozen proposal without its base is a proposal error. The current harness can raise `KeyError` while reading these particular malformed mappings; snapshot recognizes those cases only at the corresponding existing function and missing local field. Unrelated programming exceptions still reach the global internal-error boundary.
+
 | Source failure | Retryable |
 | --- | --- |
 | Invalid data, including malformed YAML | false |
