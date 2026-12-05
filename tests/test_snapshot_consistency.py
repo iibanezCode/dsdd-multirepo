@@ -82,6 +82,7 @@ class ConsistencyTests(TestCase):
         with reader.pinned(table,branches):
             git.resolve(self.repo,self.first);first=len(reader.cache);git.resolve(self.repo,self.first);self.assertEqual(len(reader.cache),first);self.assertGreater(first,0)
         with reader.pinned(table,branches):self.assertEqual(reader.cache,{})
+        with reader.pinned(table,branches), self.assertRaises(UnpinnedRead):git.run(self.repo,'merge-base',self.first,'main')
     def test_budget_can_stop_before_retry_and_return_unstable(self):
         clock=[100.0]
         def read(product,store,harness):

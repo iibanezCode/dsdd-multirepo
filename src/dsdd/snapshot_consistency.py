@@ -19,14 +19,25 @@ class UnpinnedRead(Exception):
 
 class Reader:
     def __init__(self,product,store,deadline):
-        self.product=product;self.store=store;self.deadline=deadline;self.cache={};self.table={};self.branches={};self.original=(git.run,git.resolve,git.refs)
+        self.product=product;self.store=store;self.deadline=deadline;self.cache={};self.table={};self.branches={};self.original=(git.run,git.resolve,git.refs);self.active=False
     def remaining(self):
         left=self.deadline-time.monotonic()
         if left<=0:raise CycleTimeout('snapshot cycle timed out')
         return left
     def run(self,path,*args,data=None,check=True):
         self.remaining();key=(str(Path(path).resolve()),args,hashlib.sha256(data).digest() if data is not None else None,check)
-        immutable=bool(args and args[0] in ('ls-tree','cat-file','merge-base','log','rev-parse') and any(re.fullmatch(r'[0-9a-f]{40,64}(?:\^[0-9]+|~[0-9]+)?(?:\^\{commit\})?',v) for v in args) and not any(v=='HEAD' or v.startswith('refs/') for v in args))
+        immutable=False
+        if args and args[0] in ('ls-tree','cat-file','merge-base','log','rev-parse','show'):
+            revision_args=list(args[1:])
+            if '--' in revision_args:revision_args=revision_args[:revision_args.index('--')]
+            revision_args=[v for v in revision_args if not v.startswith('-')]
+            if args[0]=='cat-file' and revision_args and revision_args[0] in ('blob','commit','tree','tag'):
+                revision_args=revision_args[1:]
+            expected=2 if args[0]=='merge-base' else 1
+            immutable=(len(revision_args)==expected and all(re.fullmatch(r'[0-9a-f]{40,64}(?:\^[0-9]+|~[0-9]+)?(?:\^\{commit\})?',v) for v in revision_args))
+            if self.active and not immutable:
+                raise UnpinnedRead(f'Unpinned Git revision: {args}')
+
         if immutable and key in self.cache:return self.cache[key]
         env={**os.environ,'GIT_TERMINAL_PROMPT':'0','GIT_OPTIONAL_LOCKS':'0','GIT_LITERAL_PATHSPECS':'1'}
         proc=subprocess.Popen(['git','-C',str(path),*args],stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=True)
@@ -84,6 +95,7 @@ class Reader:
         return out,table,branches
     @contextmanager
     def pinned(self,table,branches):
-        self.table=table;self.branches=branches;self.cache={};git.run=self.run;git.resolve=self.resolve;git.refs=self.refs
+        self.table=table;self.branches=branches;self.cache={};self.active=True;git.run=self.run;git.resolve=self.resolve;git.refs=self.refs
         try:yield
-        finally:git.run,git.resolve,git.refs=self.original
+        finally:
+            git.run,git.resolve,git.refs=self.original;self.active=False
