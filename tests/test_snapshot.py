@@ -108,6 +108,17 @@ class SnapshotTests(TestCase):
                 (root/'extra.txt').write_text('new'); added=snapshot._harness(); self.assertNotEqual(changed['dirty_hash'],added['dirty_hash'])
                 (root/'extra.txt').unlink(); git('add','tracked.txt'); (root/'tracked.txt').write_text('one'); staged=snapshot._harness(); self.assertNotEqual(clean['dirty_hash'],staged['dirty_hash'])
 
+    def test_harness_hash_accepts_untracked_nested_repository(self):
+        with TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            def git(*args,cwd=root): return subprocess.run(['git','-C',str(cwd),*args],check=True,capture_output=True)
+            git('init','--initial-branch=main'); (root/'tracked.txt').write_text('one'); git('add','tracked.txt'); git('-c','user.name=Fixture','-c','user.email=fixture@example.test','commit','-m','fixture')
+            with mock.patch.object(snapshot.version,'checkout',return_value=root):
+                clean=snapshot._harness()
+                (root/'nested').mkdir(); git('init','--initial-branch=main',cwd=root/'nested')
+                nested=snapshot._harness()
+                self.assertIsNotNone(nested['dirty_hash']); self.assertNotEqual(clean['dirty_hash'],nested['dirty_hash']); self.assertEqual(nested,snapshot._harness())
+
     def test_harness_outside_git(self):
         with TemporaryDirectory() as temporary, mock.patch.object(snapshot.version,'checkout',return_value=Path(temporary)):
             data=snapshot._harness(); self.assertIsNone(data['commit']); self.assertIsNone(data['dirty_hash'])

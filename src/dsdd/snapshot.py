@@ -49,7 +49,12 @@ def _harness():
     for raw in sorted(filter(None, names)):
         path = root / raw.decode('utf-8', errors='surrogateescape')
         h.update(len(raw).to_bytes(8, 'big')); h.update(raw)
-        data = path.readlink().as_posix().encode() if path.is_symlink() else path.read_bytes()
+        if path.is_symlink():
+            data = path.readlink().as_posix().encode()
+        elif path.is_dir():
+            data = b'<directory>'  # untracked nested repository: listed by git as a directory
+        else:
+            data = path.read_bytes()
         h.update(len(data).to_bytes(8, 'big')); h.update(data)
     return {**current, 'commit': commit, 'dirty_hash': h.hexdigest()}
 
