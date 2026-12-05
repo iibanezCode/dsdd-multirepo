@@ -9,6 +9,7 @@ import time
 from . import git, proposals, tasks, version, snapshot_shapes as shapes
 from .errors import Blocked, DSDDError, Invalid
 from .publish import read_mapping
+from .snapshot_consistency import UnpinnedRead
 
 
 def _error(code, component, scope, exc):
@@ -124,6 +125,9 @@ def _read_once(product, store, harness):
                 loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
             else:
                 raise
+        except UnpinnedRead as exc:
+            error = report('proposal-unreadable', 'proposals', 'proposal/'+ref, Invalid(f'Proposal reads an unpinned revision: {exc}'))
+            loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
         except (DSDDError, OSError, UnicodeError) as exc:
             if isinstance(exc, (Blocked, Invalid)):
                 try:

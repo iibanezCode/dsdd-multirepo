@@ -14,6 +14,7 @@ from snapshot_schema_support import validate
 
 from dsdd import cli, snapshot
 from dsdd.errors import Blocked, Invalid
+from dsdd.snapshot_consistency import UnpinnedRead
 
 
 class SnapshotTests(TestCase):
@@ -72,6 +73,15 @@ class SnapshotTests(TestCase):
         with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml','propose/beta/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',side_effect=load), mock.patch.object(snapshot.tasks,'task_status',return_value=('pending',None)):
             data=snapshot.run(product, consistency=False)
         self.assertEqual([p['status'] for p in data['proposals']],['ok','error']); self.assertEqual(len(data['tasks']),1); self.assertEqual(data['proposals'][1]['error']['scope'],'proposal/beta')
+
+    def test_unpinned_proposal_revision_remains_visible(self):
+        product=self.product(); alpha=self.proposal()
+        def load(product,ref,at):
+            if ref=='beta': raise UnpinnedRead('Unpinned ref: develop')
+            return alpha
+        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml','propose/beta/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',side_effect=load), mock.patch.object(snapshot.tasks,'task_status',return_value=('pending',None)):
+            data=snapshot.run(product, consistency=False)
+        self.assertEqual([p['status'] for p in data['proposals']],['ok','error']); error=data['proposals'][1]['error']; self.assertEqual(error['scope'],'proposal/beta'); self.assertFalse(error['retryable']); self.assertIn('Unpinned ref: develop',error['message'])
 
     def test_unexpected_programming_error_propagates_from_source(self):
         with mock.patch.object(snapshot.git,'files',side_effect=TypeError('bug')):
