@@ -1,25 +1,34 @@
 # Experimental snapshot
 
-Run `workflow.py [--root DOCS] [--state-dir DIR] [--json] snapshot`. The output is JSON even without `--json`; schema `dsdd.snapshot` version 0 is experimental, described by `reference/snapshot-schema.json`. Successful partial output has exit 0. Global errors contain `error` and `exit_code`; invalid input is 2, discovery or missing integration is 3, and unexpected errors are 4 with `internal error:`.
+Run `workflow.py [--root DOCS] [--state-dir DIR] [--json] snapshot`. Output is always JSON. `reference/snapshot-schema.json` describes schema `dsdd.snapshot` version 0, experimental. Global failures use `error` and `exit_code`: invalid input 2, discovery failure 3, unexpected internal errors 4. A scoped source error returns exit 0 and preserves other available units. Messages are limited to 2000 characters.
 
-The product, proposals, tasks and sprints components report `ok` or `error`, with scoped error records. Unreadable proposals retain their identity but have no task rows; unreadable tasks retain their identity with null state and commit. Unreadable releases make both collections null because delivered membership is unknown. Proposals sort by opened date then ID; invalid dates sort last with an error. Tasks sort by descending priority and document order. Sprint totals include cancelled tasks, which never count as integrated; unknown members make integrated and ready-to-test null.
+## Sources and unknowns
 
-The test validator implements the contract's type, required, properties, additional-properties schema, const, enum, oneOf, minimum, maxLength, maxItems, pattern, UTC date-time format, items and local `$ref` subset; it additionally checks `x-uniqueBy` and `x-identityBy` for task keys.
+Product, proposals, tasks, sprints, plans, findings, operations and drafts each have a status and scoped errors. Task identity is `<proposal>/<id>/<repo>`. Proposals sort by opening date and ID; tasks by descending priority and source order. Sprint totals include cancelled tasks; one cancelled task gives `1 cancelada: DSDD no la cuenta como integrada`, and multiple give `N canceladas: DSDD no las cuenta como integradas`.
 
-Plans, findings, operations and drafts are `not-implemented`. Task blockers, action and phases and top-level findings, operations and opening are null; `blockers_incomplete` and `action_unknown` are true. Null means unknown, not empty. Harness metadata includes version, commit, local changes and a SHA-256 dirty hash. Errors include code, component, scope, message and retryable; invalid data is not retryable, while blocked Git and OS errors are retryable. Optional future fields may be added without changing the schema version.
+Each task exposes typed dependency and finding blockers with the same messages as `status`. A phase finding is not a task blocker. Blockers are null, with `blockers_incomplete: true`, if findings or a required dependency are unknown; an unknown action is null with `action_unknown: true`. An evaluated action can be null. Findings closed by proposal decisions are excluded, except deferred or postponed decisions. Affected tasks and phases carry separate accreditation flags; unknown or unreadable plans cannot accredit a phase.
 
-Each task key is `<proposal>/<id>/<repo>`, unique across the result. Proposals expose title, opened date, revision and sprints; task rows expose title, state, commit, priority, dependencies and sprint membership. Repositories follow manifest order. Components contain `status` and `errors`; each error has `code`, `component`, `scope`, `message` (at most 2000 characters) and boolean `retryable`. Errors are scoped to a proposal, task or release so a reader can retain its previous view of the affected unit. `generated_at` is UTC and `duration_ms` is an integer.
+`plan_status` is `ok`, `none`, or `error`; `phases` is present only for `ok` and includes completed, pending, `blocked_by`, total and current. `current` is set only when an implementing task has one pending phase. **There is no `phases.ready`**: artifact restrictions across other repositories are not calculated. Phase blockers reflect only accredited blocking findings. If proposal findings cannot be read, `blocked_by` is null: this F2 extension to the planned object shape preserves the unknown value rather than inventing an empty map.
 
-An empty plan mapping or a plan mapping with a missing or unknown state is a task error, and a frozen proposal without its base is a proposal error. The current harness can raise `KeyError` while reading these particular malformed mappings; snapshot recognizes those cases only at the corresponding existing function and missing local field. Unrelated programming exceptions still reach the global internal-error boundary.
+Operations are read one record at a time; a malformed record produces an `operation/<file>` error, may belong to another product, and does not hide readable records. A task link is emitted only after its command arguments identify a task in this snapshot. Operations that cannot be attributed are not assigned to a task. If a record is unreadable, task operation links are unknown rather than empty. Kinds are question, role, blocked, interrupted and running; blocked delivery is not identified as a confirmation. `updated_at` and `age_s` are observations, without a stale threshold. Opening drafts are excluded if frozen or delivered; corrupt drafts are localized and `updated_at` is file modification time.
 
-| Source failure | Retryable |
+## Shapes and failures
+
+| Source | Checked fields |
 | --- | --- |
-| Invalid data, including malformed YAML | false |
-| OS or Unicode I/O failure | OS: true; Unicode: false |
-| Blocked or Git failure | true |
+| Release | mapping, state text, proposal keys or list of text IDs |
+| Proposal | state, base, title, opening date, tasks, dependencies, cases, sprint membership, contracts, decisions, points and review |
+| Plan | state, phase IDs, completed phase IDs |
+| Findings | ID, summary, blocking flag, affected task/repo pairs and optional phase |
+| Operation | ID, command, argument strings, product, updated timestamp, state, pending and blocker |
+| Draft | agreement mapping and title |
 
-`harness.commit` and `dirty_hash` are null outside a Git checkout. In a checkout, the dirty hash covers staged and unstaged diffs plus names and contents of non-ignored untracked files. A clean checkout has a stable hash. The snapshot does not claim that this hash locks files or refs during the read.
+Invalid data is non-retryable; operating-system errors and `Blocked` or Git failures are retryable. An ambiguous historical finding inherits `Blocked` and is therefore retryable even if it is stable. Unexpected programming exceptions are not converted into source errors. The test validator implements the documented JSON Schema subset and the additional `x-uniqueBy`, `x-identityBy` and `x-f2-invariants` rules.
 
-## Consistency and moving reads
+`harness.commit` and `dirty_hash` are null outside a Git checkout. In a checkout, the hash includes staged and unstaged diffs plus names and contents of non-ignored untracked files. It does not lock files or refs.
 
-F1 does not guarantee consistency: `consistency` is exactly `{"checked": false}`. Discovery, `product.docs.head`, `proposals.frozen` and `tasks.task_status` read moving refs; the latter also reads task plans and integration heads. For a planning task, snapshot lists the task commit tree to distinguish an absent plan from an empty mapping; it does not read plan content directly. No refs are pinned across the complete snapshot. F0 S6 observed mixed reads while a finding changed and failures on truncated operation JSON; F1 does not read operation records, and F3 must address consistency across sources. No value should be treated as an atomic view.
+## Consistency and history
+
+`consistency` is exactly `{"checked": false}`. F2 does not provide an atomic or coherent view. Discovery, docs HEAD, proposal and release data, task and integration refs, plans, findings refs, local operation files and draft files are read at different times without pinning; task state and blockers can disagree. F0 S6 observed mixed reads and truncated operation JSON. Consistency, retries and pinning are deferred to F3.
+
+The F1 SHA `4bce55166cc33ab17bde01a1472682f35eaacb7b` emitted a narrower v0 subset: blockers, actions, phases, findings, operations and opening were unknown. F2 expands v0 because the schema is experimental; future consumers must pin a compatible version of the harness.

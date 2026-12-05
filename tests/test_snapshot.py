@@ -17,13 +17,16 @@ from dsdd.errors import Blocked, Invalid
 
 
 class SnapshotTests(TestCase):
+    def setUp(self):
+        patcher=mock.patch.object(snapshot.proposals,'findings',return_value={}); patcher.start(); self.addCleanup(patcher.stop)
+
     def product(self):
         docs=SimpleNamespace(name='docs', head=lambda:'a'*40)
-        server=SimpleNamespace(name='server')
+        server=SimpleNamespace(name='server',path=Path('/tmp/fixture-server'),head=lambda:'b'*40)
         return SimpleNamespace(name='fixture',root=Path('/tmp/fixture'),docs=docs,actor='Owner',repos={'docs':docs,'server':server},resolve_repo=lambda name:server)
 
     def proposal(self,ref='alpha',opened='2020-01-01'):
-        data={'title':ref,'opened':opened,'tasks':[{'id':'T01','repo':'server','title':'First','priority':1,'depends_on':[]}]}
+        data={'state':'frozen','base':'a'*40,'title':ref,'opened':opened,'tasks':[{'id':'T01','repo':'server','title':'First','priority':1,'depends_on':[]}]}
         return SimpleNamespace(id=ref,revision='a'*40,data=data,tasks={('T01','server'):data['tasks'][0]})
 
     def test_partial_task_error_keeps_identity_and_unknowns(self):
@@ -53,7 +56,13 @@ class SnapshotTests(TestCase):
         product=self.product(); alpha=self.proposal('alpha','2021-01-01'); beta=self.proposal('beta','2020-01-01')
         with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml','propose/beta/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',side_effect=lambda product,ref,at: {'alpha':alpha,'beta':beta}[ref]), mock.patch.object(snapshot.tasks,'task_status',return_value=('cancelled',None)):
             data=snapshot.run(product)
-        self.assertEqual([p['id'] for p in data['proposals']],['beta','alpha']); sprint=data['proposals'][0]['sprints'][0]; self.assertEqual((sprint['integrated'],sprint['cancelled'],sprint['total'],sprint['ready_to_test']),(0,1,1,False)); self.assertIsNotNone(sprint['note'])
+        self.assertEqual([p['id'] for p in data['proposals']],['beta','alpha']); sprint=data['proposals'][0]['sprints'][0]; self.assertEqual((sprint['integrated'],sprint['cancelled'],sprint['total'],sprint['ready_to_test']),(0,1,1,False)); self.assertEqual(sprint['note'],'1 cancelada: DSDD no la cuenta como integrada')
+
+    def test_sprint_note_uses_plural_for_multiple_cancellations(self):
+        product=self.product(); proposal=self.proposal(); task={'id':'T02','repo':'server','title':'Second','priority':0};proposal.data['tasks'].append(task);proposal.tasks[('T02','server')]=task
+        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',return_value=proposal), mock.patch.object(snapshot.tasks,'task_status',return_value=('cancelled',None)):
+            data=snapshot.run(product)
+        self.assertEqual(data['proposals'][0]['sprints'][0]['note'],'2 canceladas: DSDD no las cuenta como integradas')
 
     def test_one_unreadable_proposal_remains_visible(self):
         product=self.product(); alpha=self.proposal()
@@ -70,12 +79,12 @@ class SnapshotTests(TestCase):
 
     def test_unrelated_key_error_is_not_converted_to_task_data(self):
         product=self.product(); proposal=self.proposal()
-        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',return_value=proposal), mock.patch.object(snapshot.tasks,'task_status',side_effect=KeyError('state')):
+        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',return_value=proposal), mock.patch.object(snapshot.tasks,'task_status',side_effect=KeyError('state')), mock.patch.object(snapshot.git,'resolve',return_value=None), mock.patch.object(snapshot.tasks,'state_at',return_value={'state':'planned'}):
             with self.assertRaises(KeyError): snapshot.run(product)
 
     def test_unrelated_key_error_is_not_converted_to_proposal_data(self):
         product=self.product()
-        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',side_effect=KeyError('base')):
+        with mock.patch.object(snapshot.git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']), mock.patch.object(snapshot.proposals,'frozen',side_effect=KeyError('base')), mock.patch.object(snapshot,'read_mapping',return_value=self.proposal().data):
             with self.assertRaises(KeyError): snapshot.run(product)
 
     def test_harness_hash_tracks_versioned_and_untracked_content(self):

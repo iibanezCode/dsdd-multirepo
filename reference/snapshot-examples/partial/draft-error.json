@@ -1,0 +1,405 @@
+{
+  "schema": {
+    "name": "dsdd.snapshot",
+    "version": 0,
+    "experimental": true
+  },
+  "generated_at": "2026-12-05T08:47:39.400482+00:00",
+  "duration_ms": 1292,
+  "harness": {
+    "version": "0.1.0",
+    "local_changes": false,
+    "commit": null,
+    "dirty_hash": null
+  },
+  "product": {
+    "name": "fixture",
+    "root": "/private/tmp/dsdd-visual-f2/custom/docs",
+    "docs_repo": "docs",
+    "actor": "Release owner",
+    "repos": [
+      "server",
+      "client"
+    ]
+  },
+  "consistency": {
+    "checked": false
+  },
+  "components": {
+    "product": {
+      "status": "ok",
+      "errors": []
+    },
+    "proposals": {
+      "status": "ok",
+      "errors": []
+    },
+    "tasks": {
+      "status": "ok",
+      "errors": []
+    },
+    "sprints": {
+      "status": "ok",
+      "errors": []
+    },
+    "plans": {
+      "status": "ok",
+      "errors": []
+    },
+    "findings": {
+      "status": "ok",
+      "errors": []
+    },
+    "operations": {
+      "status": "ok",
+      "errors": []
+    },
+    "drafts": {
+      "status": "error",
+      "errors": [
+        {
+          "code": "draft-unreadable",
+          "component": "drafts",
+          "scope": "draft/bad",
+          "message": "invalid",
+          "retryable": false
+        }
+      ]
+    }
+  },
+  "proposals": [
+    {
+      "id": "alpha",
+      "status": "ok",
+      "title": "alpha proposal",
+      "opened": "2026-12-05",
+      "revision": "5763d81c16f890bda0e79670a09ace75e6a68d40",
+      "sprints": [
+        {
+          "id": "implicit",
+          "implicit": true,
+          "integrated": 0,
+          "total": 4,
+          "cancelled": 0,
+          "ready_to_test": false,
+          "note": null
+        }
+      ],
+      "findings_status": "ok"
+    },
+    {
+      "id": "beta",
+      "status": "ok",
+      "title": "beta proposal",
+      "opened": "2026-12-05",
+      "revision": "f0858ef725edf769ebdb9104e8e06f80cb89b018",
+      "sprints": [
+        {
+          "id": "implicit",
+          "implicit": true,
+          "integrated": 0,
+          "total": 4,
+          "cancelled": 0,
+          "ready_to_test": false,
+          "note": null
+        }
+      ],
+      "findings_status": "ok"
+    }
+  ],
+  "tasks": [
+    {
+      "key": "alpha/T01/server",
+      "proposal": "alpha",
+      "id": "T01",
+      "repo": "server",
+      "title": "ALPHA task 1",
+      "status": "ok",
+      "state": "planned",
+      "commit": "1c7e549fc29c0a74a239afe60eb3df152e4d3d7f",
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [
+        {
+          "kind": "dependency",
+          "ref": "T03",
+          "message": "T03 must be implemented in server",
+          "short": "T03 must be implemented in server"
+        }
+      ],
+      "blockers_incomplete": false,
+      "action": null,
+      "action_unknown": false,
+      "phases": {
+        "total": 1,
+        "completed": [],
+        "pending": [
+          "skeleton"
+        ],
+        "blocked_by": {},
+        "current": null
+      },
+      "plan_status": "ok",
+      "phase_findings": [],
+      "operations": [
+        "0123456789abcdef"
+      ]
+    },
+    {
+      "key": "alpha/T02/client",
+      "proposal": "alpha",
+      "id": "T02",
+      "repo": "client",
+      "title": "ALPHA task 2",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "plan/alpha/T02/client",
+        "command": "workflow.py plan alpha T02 client",
+        "reason": "T02 is pending in client"
+      },
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
+    },
+    {
+      "key": "alpha/T03/server",
+      "proposal": "alpha",
+      "id": "T03",
+      "repo": "server",
+      "title": "ALPHA task 3",
+      "status": "ok",
+      "state": "implementing",
+      "commit": "089be52e5c76abb7f89b28c83f46986e19969365",
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "implement/alpha/T03/server",
+        "command": "workflow.py implement alpha T03 server",
+        "reason": "T03 is implementing in server"
+      },
+      "action_unknown": false,
+      "phases": {
+        "total": 2,
+        "completed": [
+          "skeleton"
+        ],
+        "pending": [
+          "finish"
+        ],
+        "blocked_by": {
+          "finish": [
+            "server-T03-F6fdb90075c5a489fbde77986c8578535"
+          ]
+        },
+        "current": "finish"
+      },
+      "plan_status": "ok",
+      "phase_findings": [
+        "server-T03-F6fdb90075c5a489fbde77986c8578535"
+      ],
+      "operations": []
+    },
+    {
+      "key": "alpha/T04/client",
+      "proposal": "alpha",
+      "id": "T04",
+      "repo": "client",
+      "title": "ALPHA task 4",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "plan/alpha/T04/client",
+        "command": "workflow.py plan alpha T04 client",
+        "reason": "T04 is pending in client"
+      },
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
+    },
+    {
+      "key": "beta/T01/server",
+      "proposal": "beta",
+      "id": "T01",
+      "repo": "server",
+      "title": "BETA task 1",
+      "status": "ok",
+      "state": "planned",
+      "commit": "a630ceb7b23fffac70e6b9ea18662fd729b48b36",
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "implement/beta/T01/server",
+        "command": "workflow.py implement beta T01 server",
+        "reason": "T01 is planned in server"
+      },
+      "action_unknown": false,
+      "phases": {
+        "total": 1,
+        "completed": [],
+        "pending": [
+          "skeleton"
+        ],
+        "blocked_by": {},
+        "current": null
+      },
+      "plan_status": "ok",
+      "phase_findings": [],
+      "operations": []
+    },
+    {
+      "key": "beta/T02/client",
+      "proposal": "beta",
+      "id": "T02",
+      "repo": "client",
+      "title": "BETA task 2",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "plan/beta/T02/client",
+        "command": "workflow.py plan beta T02 client",
+        "reason": "T02 is pending in client"
+      },
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
+    },
+    {
+      "key": "beta/T03/server",
+      "proposal": "beta",
+      "id": "T03",
+      "repo": "server",
+      "title": "BETA task 3",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "plan/beta/T03/server",
+        "command": "workflow.py plan beta T03 server",
+        "reason": "T03 is pending in server"
+      },
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
+    },
+    {
+      "key": "beta/T04/client",
+      "proposal": "beta",
+      "id": "T04",
+      "repo": "client",
+      "title": "BETA task 4",
+      "status": "ok",
+      "state": "pending",
+      "commit": null,
+      "priority": 0,
+      "depends_on": [],
+      "sprint": "implicit",
+      "blockers": [],
+      "blockers_incomplete": false,
+      "action": {
+        "id": "plan/beta/T04/client",
+        "command": "workflow.py plan beta T04 client",
+        "reason": "T04 is pending in client"
+      },
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
+    }
+  ],
+  "findings": [
+    {
+      "id": "server-T03-F6fdb90075c5a489fbde77986c8578535",
+      "proposal": "alpha",
+      "summary": "Fixture finding",
+      "blocking": true,
+      "phase": "finish",
+      "repo": "server",
+      "task": "T03",
+      "affected": [
+        {
+          "task": "T03",
+          "repo": "server",
+          "accredited": true,
+          "phase_accredited": true
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "id": "0123456789abcdef",
+      "subcommand": "plan",
+      "line": "plan alpha T01 server",
+      "state": "blocked",
+      "kind": "blocked",
+      "updated_at": "2026-12-05T08:47:39.400482+00:00",
+      "age_s": 0,
+      "task": {
+        "key": "alpha/T01/server",
+        "accredited": true
+      },
+      "reason": "blocked",
+      "short": "blocked",
+      "pending": null
+    }
+  ],
+  "opening": [
+    {
+      "ref": "draft-1",
+      "status": "ok",
+      "title": "draft-1",
+      "updated_at": "2026-12-05T08:46:44.479189+00:00"
+    },
+    {
+      "ref": "bad",
+      "status": "error",
+      "error": {
+        "code": "draft-unreadable",
+        "component": "drafts",
+        "scope": "draft/bad",
+        "message": "invalid",
+        "retryable": false
+      }
+    }
+  ]
+}

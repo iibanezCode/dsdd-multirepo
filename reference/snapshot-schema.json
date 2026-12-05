@@ -143,16 +143,16 @@
           "$ref": "#/$defs/component"
         },
         "plans": {
-          "$ref": "#/$defs/unimplemented"
+          "$ref": "#/$defs/component"
         },
         "findings": {
-          "$ref": "#/$defs/unimplemented"
+          "$ref": "#/$defs/component"
         },
         "operations": {
-          "$ref": "#/$defs/unimplemented"
+          "$ref": "#/$defs/component"
         },
         "drafts": {
-          "$ref": "#/$defs/unimplemented"
+          "$ref": "#/$defs/component"
         }
       },
       "additionalProperties": {
@@ -168,7 +168,8 @@
         "type": "object",
         "required": [
           "id",
-          "status"
+          "status",
+          "findings_status"
         ],
         "properties": {
           "id": {
@@ -201,6 +202,12 @@
           },
           "error": {
             "$ref": "#/$defs/error"
+          },
+          "findings_status": {
+            "enum": [
+              "ok",
+              "error"
+            ]
           }
         },
         "oneOf": [
@@ -209,7 +216,8 @@
               "title",
               "opened",
               "revision",
-              "sprints"
+              "sprints",
+              "findings_status"
             ],
             "properties": {
               "status": {
@@ -254,7 +262,10 @@
           "blockers_incomplete",
           "action",
           "action_unknown",
-          "phases"
+          "phases",
+          "plan_status",
+          "phase_findings",
+          "operations"
         ],
         "properties": {
           "key": {
@@ -314,19 +325,140 @@
             "$ref": "#/$defs/error"
           },
           "blockers": {
-            "type": "null"
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "ref",
+                "message",
+                "short"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "dependency",
+                    "finding"
+                  ]
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "short": {
+                  "type": "string",
+                  "maxLength": 140
+                }
+              }
+            }
           },
           "blockers_incomplete": {
-            "const": true
+            "type": "boolean"
           },
           "action": {
-            "type": "null"
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "id",
+              "command",
+              "reason"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "command": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            }
           },
           "action_unknown": {
-            "const": true
+            "type": "boolean"
           },
           "phases": {
-            "type": "null"
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "total",
+              "completed",
+              "pending",
+              "blocked_by",
+              "current"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "completed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "pending": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "blocked_by": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "current": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "additionalProperties": false
+          },
+          "plan_status": {
+            "enum": [
+              "ok",
+              "none",
+              "error"
+            ]
+          },
+          "phase_findings": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "operations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "oneOf": [
@@ -365,7 +497,8 @@
               }
             }
           }
-        ]
+        ],
+        "x-f2-invariants": true
       },
       "x-identityBy": [
         "proposal",
@@ -374,13 +507,204 @@
       ]
     },
     "findings": {
-      "type": "null"
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "proposal",
+          "summary",
+          "blocking",
+          "phase",
+          "repo",
+          "task",
+          "affected"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "proposal": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "blocking": {
+            "type": "boolean"
+          },
+          "phase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "type": "string"
+          },
+          "task": {
+            "type": "string"
+          },
+          "affected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "task",
+                "repo",
+                "accredited",
+                "phase_accredited"
+              ],
+              "properties": {
+                "task": {
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "accredited": {
+                  "type": "boolean"
+                },
+                "phase_accredited": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "operations": {
-      "type": "null"
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "subcommand",
+          "line",
+          "state",
+          "kind",
+          "updated_at",
+          "age_s",
+          "task",
+          "reason",
+          "short",
+          "pending"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "subcommand": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "question",
+              "role",
+              "blocked",
+              "interrupted",
+              "running"
+            ]
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "age_s": {
+            "type": "integer"
+          },
+          "task": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "key",
+              "accredited"
+            ],
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "accredited": {
+                "const": true
+              }
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "short": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
     },
     "opening": {
-      "type": "null"
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "ref",
+          "status"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "error"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "$ref": "#/$defs/error"
+          }
+        }
+      }
     }
   },
   "$defs": {

@@ -148,7 +148,7 @@ def _dispatch(args, product, cwd, store, operation):
     command = args.command
     if command == "snapshot":
         from . import snapshot
-        return snapshot.run(product)
+        return snapshot.run(product, store)
     if command == "setup":
         location = path(args.root) or cwd
         if not args.manifest:

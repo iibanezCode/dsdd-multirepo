@@ -77,7 +77,7 @@ class SnapshotIntegrationTests(TestCase):
                 by_key={(t['proposal'],t['task'],t['repo']):(t['state'],t['commit']) for t in status['tasks']}
                 self.assertEqual({(t['proposal'],t['id'],t['repo']):(t['state'],t['commit']) for t in view['tasks']},by_key)
                 for t in view['tasks']:
-                    self.assertIsNone(t['blockers']); self.assertIsNone(t['action']); self.assertIsNone(t['phases']); self.assertTrue(t['blockers_incomplete']); self.assertTrue(t['action_unknown'])
+                    self.assertEqual(t['blockers'],[]); self.assertFalse(t['blockers_incomplete']); self.assertFalse(t['action_unknown']); self.assertIn(t['plan_status'],('ok','none'))
                 def corrupt(repo,path,content):
                     before=git(repo,'rev-parse','HEAD'); target=repo/path; target.parent.mkdir(parents=True,exist_ok=True); target.write_text(content); git(repo,'add',str(path)); git(repo,'commit','-m','fixture malformed'); return before
                 broken='broken: [unterminated\n'; task_path=Path('docs/plans/alpha/T01/plan.yaml')
@@ -92,7 +92,7 @@ class SnapshotIntegrationTests(TestCase):
                 operation=state/'operations/ffffffffffffffff.json'; operation.write_text('{"id":')
                 try:
                     code,_=invoke('status'); self.assertEqual(code,2)
-                    code,result=invoke('snapshot'); self.assertEqual(code,0,result); self.assertEqual(result['components']['operations']['status'],'not-implemented')
+                    code,result=invoke('snapshot'); self.assertEqual(code,0,result); self.assertEqual(result['components']['operations']['status'],'error'); self.assertEqual(result['components']['operations']['errors'][0]['scope'],'operation/ffffffffffffffff.json')
                 finally: operation.unlink()
                 def fingerprint(): return {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file() and not p.is_symlink()}
                 before=fingerprint()

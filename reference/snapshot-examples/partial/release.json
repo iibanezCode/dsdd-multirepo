@@ -51,25 +51,25 @@
       "errors": []
     },
     "plans": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     },
     "findings": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     },
     "operations": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     },
     "drafts": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     }
   },
   "proposals": null,
   "tasks": null,
   "findings": null,
-  "operations": null,
-  "opening": null
+  "operations": [],
+  "opening": []
 }

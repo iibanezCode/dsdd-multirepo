@@ -30,6 +30,11 @@ def validate(value, schema, root=None, path='$'):
             except ValueError: pass
         if matches!=1: raise ValueError(path+': oneOf')
     if isinstance(value,dict):
+        if schema.get('x-f2-invariants'):
+            if (value.get('blockers') is None) != value.get('blockers_incomplete'): raise ValueError(path+': blockers invariant')
+            if value.get('action_unknown') and value.get('action') is not None: raise ValueError(path+': action invariant')
+            if (value.get('phases') is not None) != (value.get('plan_status') == 'ok'): raise ValueError(path+': phases invariant')
+            if value.get('status') == 'error' and (value.get('state') is not None or value.get('commit') is not None): raise ValueError(path+': error invariant')
         for k in schema.get('required',[]):
             if k not in value: raise ValueError(path+'.'+k+': required')
         for k,v in value.items():

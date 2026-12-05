@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 
-from . import git, proposals, tasks, version
+from . import git, proposals, tasks, version, snapshot_shapes as shapes
 from .errors import Blocked, DSDDError, Invalid
 from .publish import read_mapping
 
@@ -17,31 +17,6 @@ def _error(code, component, scope, exc):
         message = message[:1989] + '…[truncado]'
     return {'code': code, 'component': component, 'scope': scope, 'message': message,
             'retryable': isinstance(exc, (OSError, Blocked)) and not isinstance(exc, Invalid)}
-
-
-def _missing_task_state(error):
-    """Recognize the specific malformed mapping read by task_status, not arbitrary KeyError."""
-    trace = error.__traceback__
-    while trace and trace.tb_next:
-        trace = trace.tb_next
-    if not trace or error.args != ('state',):
-        return False
-    frame = trace.tb_frame
-    state = frame.f_locals.get('state')
-    return (frame.f_code is getattr(tasks.task_status, '__code__', None)
-            and isinstance(state, dict) and bool(state) and 'state' not in state)
-
-
-def _missing_proposal_base(error):
-    trace = error.__traceback__
-    while trace and trace.tb_next:
-        trace = trace.tb_next
-    if not trace or error.args != ('base',):
-        return False
-    frame = trace.tb_frame
-    data = frame.f_locals.get('data')
-    return (frame.f_code is getattr(proposals.frozen, '__code__', None)
-            and isinstance(data, dict) and 'base' not in data)
 
 
 def _validate_proposal_shape(proposal):
@@ -78,9 +53,9 @@ def _harness():
     return {**current, 'commit': commit, 'dirty_hash': h.hexdigest()}
 
 
-def run(product):
+def run(product, store=None):
     start = time.monotonic()
-    components = {name: {'status': 'ok' if name in ('product', 'proposals', 'tasks', 'sprints') else 'not-implemented', 'errors': []}
+    components = {name: {'status': 'ok', 'errors': []}
                   for name in ('product', 'proposals', 'tasks', 'sprints', 'plans', 'findings', 'operations', 'drafts')}
     result = {'schema': {'name': 'dsdd.snapshot', 'version': 0, 'experimental': True},
               'generated_at': datetime.now(timezone.utc).isoformat(), 'duration_ms': 0,
@@ -88,44 +63,49 @@ def run(product):
               'docs_repo': product.docs.name, 'actor': product.actor,
               'repos': [name for name in product.repos if name != product.docs.name]},
               'consistency': {'checked': False}, 'components': components, 'proposals': [], 'tasks': [],
-              'findings': None, 'operations': None, 'opening': None}
+              'findings': [], 'operations': [], 'opening': []}
     def report(code, component, scope, exc):
         error = _error(code, component, scope, exc)
         components[component]['status'] = 'error'; components[component]['errors'].append(error)
         return error
+    def unavailable():
+        from .snapshot_derived import _operations
+        result['proposals'] = result['tasks'] = result['findings'] = result['opening'] = None
+        report('findings-unreadable', 'findings', 'product', Invalid('Proposals are unavailable'))
+        report('draft-unreadable', 'drafts', 'product', Invalid('Proposal membership is unavailable'))
+        _operations(product, store, result, {}, report)
+        result['duration_ms'] = int((time.monotonic()-start)*1000)
+        return result
     head = product.docs.head()
     try:
         release_paths = git.files(product.root, head, 'release')
     except (DSDDError, OSError, UnicodeError) as exc:
         report('release-unreadable', 'proposals', 'release/unknown', exc)
-        result['proposals'] = result['tasks'] = None
-        result['duration_ms'] = int((time.monotonic()-start)*1000)
-        return result
+        return unavailable()
     for path in release_paths:
         if re.fullmatch(r'release/[^/]+/release\.yaml', path):
             try:
                 record = read_mapping(product.root, head, path, {})
+                shapes.release(record)
                 if record.get('state') == 'delivered':
                     result.setdefault('_delivered', set()).update(record.get('proposals', {}))
             except (DSDDError, OSError, UnicodeError) as exc:
                 report('release-unreadable', 'proposals', 'release/' + path.split('/')[1], exc)
-                result['proposals'] = result['tasks'] = None
-                result.pop('_delivered', None); result['duration_ms'] = int((time.monotonic()-start)*1000)
-                return result
+                result.pop('_delivered', None)
+                return unavailable()
     delivered = result.pop('_delivered', set())
     try:
         names = [path.split('/')[1] for path in git.files(product.root, head, 'propose')
                  if re.fullmatch(r'propose/[a-z0-9][a-z0-9-]*/propose\.yaml', path)]
     except (DSDDError, OSError, UnicodeError) as exc:
         report('proposal-list-unreadable', 'proposals', 'product', exc)
-        result['proposals'] = result['tasks'] = None
-        result['duration_ms'] = int((time.monotonic()-start)*1000)
-        return result
+        return unavailable()
     loaded = []
     for ref in names:
         if ref in delivered: continue
         try:
             proposal = proposals.frozen(product, ref, at=head)
+            shapes.proposal(proposal.data)
             _validate_proposal_shape(proposal)
             opened = proposal.data.get('opened')
             try:
@@ -136,12 +116,22 @@ def run(product):
                 report('proposal-invalid-opened', 'proposals', 'proposal/'+ref, Invalid('Missing or invalid opened date'))
                 sort_key = (1, '', ref)
             loaded.append((sort_key, proposal, None))
-        except KeyError as exc:
-            if not _missing_proposal_base(exc):
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+            try:
+                shapes.proposal(read_mapping(product.root, head, f'propose/{ref}/propose.yaml'))
+            except Invalid as exc:
+                error = report('proposal-unreadable', 'proposals', 'proposal/'+ref, exc)
+                loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
+            else:
                 raise
-            error = report('proposal-unreadable', 'proposals', 'proposal/'+ref, Invalid('Proposal has no base'))
-            loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
         except (DSDDError, OSError, UnicodeError) as exc:
+            if isinstance(exc, (Blocked, Invalid)):
+                try:
+                    shapes.proposal(read_mapping(product.root, head, f'propose/{ref}/propose.yaml'))
+                except Invalid as invalid:
+                    exc = invalid
+                except (DSDDError, OSError, UnicodeError):
+                    pass
             error = report('proposal-unreadable', 'proposals', 'proposal/'+ref, exc)
             loaded.append(((1, '', ref), None, {'id': ref, 'status': 'error', 'error': error}))
     for _, proposal, broken in sorted(loaded, key=lambda x:x[0]):
@@ -170,11 +160,18 @@ def run(product):
                         raise Invalid('Task plan has no state')
                 if row['state'] not in {'pending', 'planning', 'draft', 'planned', 'implementing', 'implemented', 'integrated', 'cancelled'}:
                     raise Invalid(f'Unknown task state: {row["state"]}')
-            except KeyError as exc:
-                if not _missing_task_state(exc):
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError):
+                try:
+                    branch_head = git.resolve(repository.path, proposals.task_ref(proposal.id, tid), required=False)
+                    for sha in (branch_head, repository.head()):
+                        record = tasks.state_at(proposal, repository, tid, sha)
+                        if record is not None:
+                            shapes.plan(record)
+                except Invalid as exc:
+                    row['state'] = row['commit'] = None
+                    row['status'] = 'error'; row['error'] = report('task-state-unreadable', 'tasks', 'task/'+key, exc)
+                else:
                     raise
-                row['state'] = row['commit'] = None
-                row['status'] = 'error'; row['error'] = report('task-state-unreadable', 'tasks', 'task/'+key, Invalid('Task plan has no state'))
             except (DSDDError, OSError, UnicodeError) as exc:
                 row['state'] = row['commit'] = None
                 row['status'] = 'error'; row['error'] = report('task-state-unreadable', 'tasks', 'task/'+key, exc)
@@ -185,8 +182,10 @@ def run(product):
             sprints.append({'id': group['id'], 'implicit': proposal.data.get('sprints') is None,
                             'integrated': None if unknown else members.count('integrated'), 'total': len(members),
                             'cancelled': cancelled, 'ready_to_test': None if unknown else bool(members) and all(s == 'integrated' for s in members),
-                            'note': f'{cancelled} cancelada(s): DSDD no la cuenta como integrada' if cancelled else None})
+                            'note': ('1 cancelada: DSDD no la cuenta como integrada' if cancelled == 1 else f'{cancelled} canceladas: DSDD no las cuenta como integradas') if cancelled else None})
         result['proposals'].append({'id': proposal.id, 'status': 'ok', 'title': proposal.data['title'],
                                     'opened': proposal.data.get('opened') if isinstance(proposal.data.get('opened'), str) else None, 'revision': proposal.revision, 'sprints': sprints})
+    from .snapshot_derived import enrich
+    enrich(product, store, result, {p.id:p for _, p, _ in loaded if p is not None}, delivered, head, report)
     result['duration_ms'] = int((time.monotonic()-start)*1000)
     return result

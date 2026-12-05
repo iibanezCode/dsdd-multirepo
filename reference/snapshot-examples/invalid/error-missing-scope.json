@@ -50,19 +50,19 @@
       "errors": []
     },
     "plans": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     },
     "findings": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     },
     "operations": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     },
     "drafts": {
-      "status": "not-implemented",
+      "status": "ok",
       "errors": []
     }
   },
@@ -83,7 +83,8 @@
           "ready_to_test": false,
           "note": null
         }
-      ]
+      ],
+      "findings_status": "ok"
     }
   ],
   "tasks": [
@@ -99,11 +100,14 @@
       "priority": 0,
       "depends_on": [],
       "sprint": "implicit",
-      "blockers": null,
-      "blockers_incomplete": true,
+      "blockers": [],
+      "blockers_incomplete": false,
       "action": null,
-      "action_unknown": true,
-      "phases": null
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
     },
     {
       "key": "alpha/T02/client",
@@ -117,11 +121,14 @@
       "priority": 0,
       "depends_on": [],
       "sprint": "implicit",
-      "blockers": null,
-      "blockers_incomplete": true,
+      "blockers": [],
+      "blockers_incomplete": false,
       "action": null,
-      "action_unknown": true,
-      "phases": null
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
     },
     {
       "key": "alpha/T03/server",
@@ -135,11 +142,14 @@
       "priority": 0,
       "depends_on": [],
       "sprint": "implicit",
-      "blockers": null,
-      "blockers_incomplete": true,
+      "blockers": [],
+      "blockers_incomplete": false,
       "action": null,
-      "action_unknown": true,
-      "phases": null
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
     },
     {
       "key": "alpha/T04/client",
@@ -153,14 +163,17 @@
       "priority": 0,
       "depends_on": [],
       "sprint": "implicit",
-      "blockers": null,
-      "blockers_incomplete": true,
+      "blockers": [],
+      "blockers_incomplete": false,
       "action": null,
-      "action_unknown": true,
-      "phases": null
+      "action_unknown": false,
+      "phases": null,
+      "plan_status": "none",
+      "phase_findings": [],
+      "operations": []
     }
   ],
-  "findings": null,
-  "operations": null,
-  "opening": null
+  "findings": [],
+  "operations": [],
+  "opening": []
 }
