@@ -77,8 +77,10 @@ an optional runner check after setup. A later manifest update uses
 - `workflow.py finding ready T01 server --summary TEXT --evidence TEXT --blocking`
   records a scoped finding; `--phase ID` and `--affected TASK=REPO` (repeatable)
   scope it (model section 4.13).
-- `workflow.py integrate ready T01 server` displays both commits and an approval
-  token. Pass that exact token back with `--approve TOKEN` to integrate (model
+- `workflow.py integrate ready T01 server --auto` runs every integration check and,
+  if all pass, integrates in the same call; a failed check blocks without
+  integrating. Without `--auto` it displays both commits and an approval token;
+  pass that exact token back with `--approve TOKEN` to integrate (model
   section 4.7.3).
 - `workflow.py deliver first --propose ready --preview --json` reads candidates and
   the matrix without running tests; `--candidate REPO=SHA` pins a candidate and

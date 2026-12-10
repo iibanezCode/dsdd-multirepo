@@ -964,7 +964,8 @@ def _migrations(path: Path, candidate: str):
             migrations[key] = name
 
 
-def integrate(product: Product, store: Store, ref: str, task: str, repo: str, approval: str | None):
+def integrate(product: Product, store: Store, ref: str, task: str, repo: str, approval: str | None,
+              auto: bool = False):
     product = workspace.at_commit(product, product.docs.head())
     proposal, repository, definition = task_context(product, ref, task, repo)
     pending = blockers(product, proposal, definition, repository)
@@ -1053,6 +1054,12 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
         push = workspace.push_reminders(latest_product,
                                         [name for group in ready for name in group["commits"]])
         notice = {}
+    if auto:
+        if approval is not None:
+            raise Invalid("--auto and --approve are mutually exclusive")
+        # Every blocker above already passed for this exact source/destination pair,
+        # so the token is granted in the same call instead of by a separate user step.
+        approval = token
     except (Blocked, Invalid, OSError) as error:
         ready, push = [], []
         notice = {"sprint_notice_error": str(error)}

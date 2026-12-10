@@ -1,6 +1,6 @@
 ---
 name: dsdd-implement
-description: Implement a closed DSDD task in its Git worktree, record findings, and integrate after approval bound to the source and destination commits.
+description: Implement a closed DSDD task in its Git worktree, record findings, and integrate automatically once the helper's integration checks pass.
 ---
 
 Resolve `DSDD` to the checkout containing this skill. Run the named
@@ -29,9 +29,13 @@ the implementation assessment. Manual product validation belongs to delivery;
 do not request manual task results. To adopt a newer suite definition, start a
 new verification explicitly with `--new-verification`.
 
-Run `workflow.py integrate REF TASK REPO` to obtain the proposed commits
-and approval token. Show the source and destination SHAs and ask for approval.
-Pass that token to `--approve` only after the user approves that exact pair.
+When the task is implemented, run `workflow.py integrate REF TASK REPO --auto`
+without asking the user. The helper runs every integration check (dependencies
+integrated, local evidence intact, no unapproved history or provenance, no
+foreign task records, no source changes since verification) and integrates in the
+same call only if all pass. If it blocks, report the reason and do not retry with
+`--approve`; fix the cause or stop. Report the result including both SHAs.
+Without `--auto`, `integrate` only displays the pair and its token.
 
 Read the reviewed `plan.md` artifact attached to the implementation request.
 For an `implement` request whose `action` is `assess_plan`, inspect the tested

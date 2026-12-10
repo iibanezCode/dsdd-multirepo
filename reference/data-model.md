@@ -203,7 +203,9 @@ missing, altered or inapplicable evidence blocks the transition.
 The approved task runs in
 its own worktree. Integration follows the dependency order and requires approval
 for each source and destination pair. Integration approval is bound to the
-displayed source SHA and destination SHA and decision actor. A durable Git record under
+displayed source SHA and destination SHA and decision actor. The default flow
+(`integrate --auto`) grants that approval itself when every integration check
+passes, so no user step is needed; `--approve TOKEN` remains for manual use. A durable Git record under
 `refs/dsdd/integrations/<proposal>/<task>/<repo>/` binds that approval to the
 resulting integration candidate. A task counts as integrated for dependencies
 and delivery only when an applicable approved candidate is in the selected

@@ -58,6 +58,7 @@ def _parser():
             command.add_argument("--phase")
         if name == "integrate":
             command.add_argument("--approve")
+            command.add_argument("--auto", action="store_true")
         if name == "finding":
             command.add_argument("--summary", required=True)
             command.add_argument("--evidence", required=True)
@@ -139,7 +140,7 @@ def _read_only(args):
     return (args.command in {"status", "validate", "snapshot"}
             or args.command == "setup" and (not args.manifest or args.preview_update)
             or args.command == "specs" and not args.spec_module
-            or args.command == "integrate" and not args.approve
+            or args.command == "integrate" and not args.approve and not args.auto
             or args.command == "deliver" and args.preview)
 
 
@@ -186,7 +187,8 @@ def _dispatch(args, product, cwd, store, operation):
                                  evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()),
                                  phase=args.phase)
     if command == "integrate":
-        return tasks.integrate(product, store, args.proposal, args.task, args.repo, args.approve)
+        return tasks.integrate(product, store, args.proposal, args.task, args.repo, args.approve,
+                               auto=args.auto)
     if command == "deliver":
         return deliver.deliver(product, store, args.release, args.proposals, requested=_pairs(args.candidate),
                                preview=args.preview, retry=args.retry, manual=_list(path(args.manual), "manual"),

@@ -204,7 +204,9 @@ class WorkflowTests(unittest.TestCase):
         git.commit(self.server, ["integration-touch"], "chore: concurrent integration")
         self.cli("integrate", "first", "T01", "server", "--approve", approval, exit=3)
         self.cli("integrate", "first", "T01", "server", "--approve", self.approval("server"))
-        self.cli("integrate", "first", "T01", "client", "--approve", self.approval("client"))
+        automatic = self.cli("integrate", "first", "T01", "client", "--auto")
+        self.assertEqual(automatic["state"], "integrated")
+        self.cli("integrate", "first", "T01", "client", "--auto", "--approve", "x", exit=2)
         self.assertTrue(git.clean(self.server))
         self.assertEqual((self.server / "integration-touch").read_text(), "parallel work")
 
