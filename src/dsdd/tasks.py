@@ -104,6 +104,44 @@ def _agreement(proposal: proposals.Proposal, definition: dict) -> str:
                    {key: proposal.contracts[key] for key in contracts}])
 
 
+def _approved_integrations(repo: Repo, destination: str) -> list[tuple[str, str]]:
+    """Sources and candidates of integrations approved for this history."""
+    result = []
+    for marker in git.refs(repo.path, "refs/dsdd/integrations/").values():
+        try:
+            record = json.loads(git.text(git.run(repo.path, "show", "-s", "--format=%B", marker)))
+            source, candidate = record["source"], record["candidate"]
+        except (KeyError, TypeError, ValueError, Blocked, Invalid):
+            continue
+        if (git.resolve(repo.path, source, required=False) and git.resolve(repo.path, candidate, required=False)
+                and git.ancestor(repo.path, source, candidate) and git.ancestor(repo.path, candidate, destination)):
+            result.append((source, candidate))
+    return result
+
+
+def _dependency_changes_approved(repo: Repo, tested: str, destination: str, paths: set[str]) -> bool:
+    """Check that files a dependency tested differ only through approved integrations."""
+    approved = _approved_integrations(repo, destination)
+    sources = [source for source, _ in approved]
+    candidates = [candidate for _, candidate in approved]
+
+    def covered(commit: str, allowed: list[str]) -> bool:
+        return any(commit == other or git.ancestor(repo.path, commit, other) for other in allowed)
+
+    for path in paths:
+        if git.blob(repo.path, destination, path) == git.blob(repo.path, tested, path):
+            continue
+        commits = git.text(git.run(repo.path, "rev-list", "--full-history",
+                                   f"{tested}..{destination}", "--", path)).split()
+        if not commits:
+            return False
+        for commit in commits:
+            parents = git.text(git.run(repo.path, "rev-list", "--parents", "-n", "1", commit)).split()[1:]
+            if not covered(commit, candidates if len(parents) > 1 else sources):
+                return False
+    return True
+
+
 def integration_approved(proposal, repo, task, candidate, plan):
     prefix = f"refs/dsdd/integrations/{proposal.id}/{task}/{repo.name}/"
     for ref, marker in git.refs(repo.path, prefix).items():
@@ -792,6 +830,12 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         ids = [selected_phase] if selected_phase else list(impediments)
         reasons = [f"{phase_id}: {reason}" for phase_id in ids for reason in impediments.get(phase_id, [])]
         raise Blocked("\n".join(reasons) or "No pending phase matches this request")
+    # Record that implementation has started before invoking the agent. Otherwise the
+    # task keeps reading as planned while code is being written, and consumers of the
+    # task state (status, the visual addon) cannot tell that work is underway.
+    if remaining and data["state"] == "planned" and git.clean(cwd):
+        data["state"] = "implementing"
+        current = _write_record(cwd, record_path(ref, task), data, f"docs: start {task} implementation")
     allowed = list(dict.fromkeys(path for phase_id in ready_phases for path in remaining[phase_id]["paths"]))
     scoped_contracts = {
         point.contract: proposal.contracts[point.contract] for point in proposal.points.values()
@@ -984,8 +1028,7 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
             raise Blocked(f"{need}/{repo}: incorporated dependency provenance is unavailable")
         paths = git.changed(repository.path, dependency["base"], dependency["tested"])
         paths = {path for path in paths if not path.startswith("docs/plans/")}
-        if any(git.blob(repository.path, destination, path) != git.blob(repository.path, dependency["tested"], path)
-               for path in paths):
+        if not _dependency_changes_approved(repository, dependency["tested"], destination, paths):
             raise Blocked(f"{need}/{repo}: integrated dependency differs from the incorporated version")
     for other_ref, other_sha in git.refs(repository.path, "refs/heads/dsdd/").items():
         if other_ref != branch and git.ancestor(repository.path, other_sha, source) and not git.ancestor(repository.path, other_sha, destination):
@@ -1011,6 +1054,12 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
     result = {"proposal": ref, "task": task, "repo": repo, "destination": repository.branch,
               "source_sha": source, "destination_sha": destination, "approval": token,
               "files": sorted(git.changed(repository.path, destination, source))}
+    if auto:
+        if approval is not None:
+            raise Invalid("--auto and --approve are mutually exclusive")
+        # Every blocker above already passed for this exact source/destination pair,
+        # so the token is granted in the same call instead of by a separate user step.
+        approval = token
     if approval is None:
         return {**result, "state": "approval-required"}
     if approval != token:
@@ -1054,12 +1103,6 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
         push = workspace.push_reminders(latest_product,
                                         [name for group in ready for name in group["commits"]])
         notice = {}
-    if auto:
-        if approval is not None:
-            raise Invalid("--auto and --approve are mutually exclusive")
-        # Every blocker above already passed for this exact source/destination pair,
-        # so the token is granted in the same call instead of by a separate user step.
-        approval = token
     except (Blocked, Invalid, OSError) as error:
         ready, push = [], []
         notice = {"sprint_notice_error": str(error)}

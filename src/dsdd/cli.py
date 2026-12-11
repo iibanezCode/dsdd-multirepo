@@ -7,7 +7,7 @@ import sys
 
 from . import agents, deliver, git, onboarding, proposals, queries, specs, tasks, workspace
 from .errors import Blocked, DSDDError, Invalid
-from .storage import Store, digest, sequence, suite_resource_lock, yaml_data
+from .storage import Store, digest, now, sequence, suite_resource_lock, yaml_data
 
 
 def _parser():
@@ -136,6 +136,39 @@ def _list(path, key):
     return entries
 
 
+def _operation_task(args) -> str | None:
+    if args.command not in {"plan", "implement", "finding", "integrate"}:
+        return None
+    values = [getattr(args, name, None) for name in ("proposal", "task", "repo")]
+    if any(value is None for value in values):
+        return None
+    return "/".join(map(str, values))
+
+
+def _supersede(store: Store, parser, root: Path, operation: str, task: str) -> None:
+    """Retire unfinished attempts for the same task so only the newest stays active."""
+    for path in (store.path / "operations").glob("*.json"):
+        try:
+            old = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            continue
+        if (not isinstance(old, dict) or old.get("id") in {None, operation}
+                or old.get("product") != str(root.resolve())
+                or old.get("state") not in {"blocked", "waiting-role", "interrupted"}):
+            continue
+        args = old.get("args")
+        if not isinstance(args, list) or not all(isinstance(value, str) for value in args):
+            continue
+        try:
+            parsed = parser.parse_args(args)
+        except SystemExit:
+            continue
+        if _operation_task(parsed) != task:
+            continue
+        old.update(state="superseded", superseded_by=operation, superseded_at=now())
+        store.write(f"operations/{old['id']}.json", old)
+
+
 def _read_only(args):
     return (args.command in {"status", "validate", "snapshot"}
             or args.command == "setup" and (not args.manifest or args.preview_update)
@@ -214,6 +247,9 @@ def _run(parser, args, argv, store):
             return {"error": f"internal error: {error}", "exit_code": 4}
     if args.command == "resume":
         record = store.operation(args.operation)
+        if record["state"] == "superseded":
+            raise Blocked(f"Operation {record['id']} was superseded by "
+                          f"{record.get('superseded_by') or 'a newer operation'}")
         if record["state"] == "complete":
             return {**record["result"], "operation": record["id"]}
         resumed = parser.parse_args(record["args"])
@@ -252,7 +288,10 @@ def _run(parser, args, argv, store):
         return _dispatch(args, product, cwd, store, None)
     root = product.root if product else (cwd / args.root).resolve() if args.root else cwd
     with store.lock(f"{digest(str(root))[:24]}/ops-registry"):
-        operation = store.start(args.command, argv, cwd, root)
+        task = _operation_task(args)
+        operation = store.start(args.command, argv, cwd, root, task=task)
+        if task:
+            _supersede(store, parser, root, operation, task)
     with store.lock(f"operation/{operation}", wait=False):
         return _operation(args, product, cwd, store, store.operation(operation))
 

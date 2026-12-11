@@ -627,6 +627,44 @@ Path("report.xml").write_text('<testsuite><testcase classname="Contract" name="t
         self.assertEqual(len(result["suites"]), 2)
         self.assertEqual(result["matrix"][0]["status"], "passed")
 
+    def test_implementation_records_started_work_before_the_agent_runs(self):
+        self.cli("setup", "--manifest", self.manifest, "--confirm")
+        agreement = self.input("started.yaml", {"title": "Started", "objective": "Record started work",
+            "new_spec_modules": {"CORE": "Core"},
+            "tasks": [{"id": "T01", "repo": "server", "title": "Code", "cases": ["CORE-001"]}],
+            "points": [{"case": "CORE-001", "id": "api", "mode": "automated", "platform": "API",
+                        "participants": ["server"], "steps": "Check", "expected": "Ready",
+                        "tests": [{"repo": "server", "suite": "default", "classname": "Service",
+                                   "name": "test_CORE_001"}]}]})
+        delta = self.input("delta_CORE.md", SPEC.replace("## 4. Functional requirements", "## CORE")
+                           .replace("API: Automated · Device: Manual", "API: Automated"))
+        self.cli("propose", "started", "--file", agreement, "--delta", delta, "--freeze")
+        plan = self.input("started-plan.yaml", {
+            "phases": [{"id": "work", "goal": "Implement", "paths": ["service.py", "run_tests.py"]}],
+            "evidence": [{"requirement": "CORE-R01", "path": "service.py", "line": 1}],
+            "verification_parts": [{"case": "CORE-001", "description": "Check", "mode": "automated",
+                                    "tests": [{"repo": "server", "suite": "default", "classname": "Service",
+                                               "name": "test_CORE_001"}]}]})
+        self.cli("plan", "started", "T01", "server", "--file", plan, "--close")
+        observed = []
+        def agent(role, inputs, cwd):
+            if role == "implement" and inputs.get("action") != "assess_plan":
+                path = Path(cwd) / "docs/plans/started/T01/plan.yaml"
+                observed.append((inputs["plan"]["state"], yaml_data(path.read_bytes(), str(path))["state"]))
+                result = self.agent(role, inputs, cwd)
+                result["findings"] = ["Stop before writing code"]
+                return result
+            return self.agent(role, inputs, cwd)
+        with patch.object(self, "handler", agent):
+            blocked = self.cli("implement", "started", "T01", "server", exit=3)
+        self.assertIn("Resolve implementation findings", blocked["error"])
+        self.assertEqual(observed, [("implementing", "implementing")])
+        product = workspace.discover(self.docs, Store(self.state), explicit=self.docs)
+        proposal = proposals.frozen(product, "started")
+        record = state_at(proposal, product.repos["server"], "T01",
+                          git.resolve(self.server, proposals.task_ref("started", "T01")))
+        self.assertEqual(record["state"], "implementing")
+
     def test_implementation_pins_configuration_and_new_verification_adopts_changes(self):
         self.cli("setup", "--manifest", self.manifest, "--confirm")
         agreement = self.input("pinned.yaml", {"title": "Pinned", "objective": "Pin configuration",

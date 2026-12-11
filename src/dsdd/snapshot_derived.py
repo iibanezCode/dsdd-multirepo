@@ -128,17 +128,18 @@ def _operations(product,store,result,rows,report):
                 updated=datetime.fromisoformat(data['updated'].replace('Z','+00:00'))
                 if updated.utcoffset() is None: raise ValueError('missing timezone')
             except ValueError as exc: raise Invalid(f'{path.name}.updated: invalid timestamp') from exc
-            if data.get('product') != str(product.root) or data['state']=='complete': continue
+            if data.get('product') != str(product.root) or data['state'] in {'complete','superseded'}: continue
             line=None;task=None
+            key=data.get('task') if isinstance(data.get('task'),str) else None
             try:
                 with redirect_stderr(StringIO()): parsed=_parser().parse_args(data['args'])
                 if parsed.command==data['command']:
                     positionals=[str(getattr(parsed,k)) for k in ('proposal','task','repo') if getattr(parsed,k,None) is not None]
                     line=shlex.join([data['command'],*positionals])
-                    if data['command'] in ('plan','implement','finding','integrate') and len(positionals)==3:
+                    if key is None and data['command'] in ('plan','implement','finding','integrate') and len(positionals)==3:
                         key='/'.join(positionals)
-                        if key in rows: task={'key':key,'accredited':True}
             except SystemExit: pass
+            if key in rows: task={'key':key,'accredited':True}
             pending=data.get('pending');reason=data.get('blocker') or ((pending or {}).get('question'))
             state=data['state'];kind='question' if pending else 'role' if state=='waiting-role' else 'blocked' if state=='blocked' else 'interrupted' if state=='interrupted' else 'running'
             result['operations'].append({'id':data['id'],'subcommand':data['command'],'line':line,'state':state,'kind':kind,'updated_at':data['updated'],'age_s':int((now-updated).total_seconds()),'task':task,'reason':reason,'short':reason.splitlines()[0][:140] if reason else None,'pending':pending})

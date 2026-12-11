@@ -478,7 +478,15 @@ operation preserves its configuration and does not itself constitute approval
 Task status, operation status and suite-attempt status are distinct: a task may
 be pending, planning, draft, planned, implementing, implemented, integrated or
 cancelled; an operation may be running, waiting for a role, blocked,
-interrupted or complete; an attempt may be running, finished or interrupted.
+interrupted, complete or superseded; an attempt may be running, finished or
+interrupted. Starting a new `plan`, `implement`, `finding` or `integrate`
+operation for the same task retires older unfinished attempts for that task:
+they remain stored as `superseded` with `superseded_by` and `superseded_at`,
+are no longer listed, and cannot be resumed.
+
+A closed plan starts `planned`; the task becomes `implementing` when
+implementation begins, before the agent writes code, and remains so until all
+phases are implemented.
 Execution completion, verification passed and acceptance with exception are
 different outcomes. A delivery candidate whose reachable history contains
 excluded or cancelled task work is blocked even if reverted. Previously

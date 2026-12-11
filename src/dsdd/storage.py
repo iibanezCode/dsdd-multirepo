@@ -139,11 +139,12 @@ class Store:
                 raise Blocked(f"Already running: {name}") from error
             yield
 
-    def start(self, command: str, args: list[str], cwd: Path, product: Path | None) -> str:
+    def start(self, command: str, args: list[str], cwd: Path, product: Path | None,
+              *, task: str | None = None) -> str:
         operation = uuid.uuid4().hex[:16]
         self.write(f"operations/{operation}.json", {
             "id": operation, "command": command, "args": args, "cwd": str(cwd.resolve()),
-            "product": str(product.resolve()) if product else None, "updated": now(),
+            "product": str(product.resolve()) if product else None, "task": task, "updated": now(),
             "state": "running", "steps": {}, "answers": {},
         })
         return operation
@@ -163,7 +164,7 @@ class Store:
         out = []
         for path in (self.path / "operations").glob("*.json"):
             record = self.operation(path.stem)
-            if record["product"] == str(product) and record["state"] != "complete":
+            if record["product"] == str(product) and record["state"] not in {"complete", "superseded"}:
                 out.append(record)
         return sorted(out, key=lambda operation: operation["updated"], reverse=True)
 

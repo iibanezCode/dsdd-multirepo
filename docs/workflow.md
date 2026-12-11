@@ -14,7 +14,10 @@ A role request includes an operation ID and a path to the scoped input.
 The current agent satisfies it via the [skill exchange](../reference/roles.md).
 Submit its result using `workflow.py resume OPERATION --result RESULT_JSON`.
 To repeat an implementation or delivery suite attempt, use `--retry` on the
-command or its continuation.
+command or its continuation. Starting a new `plan`, `implement`, `finding` or
+`integrate` operation for the same task marks older unfinished attempts for
+that task as `superseded`: they stay in local state but are no longer listed or
+resumable.
 
 ## Product and suites
 

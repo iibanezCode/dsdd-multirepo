@@ -1,13 +1,14 @@
 from types import SimpleNamespace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import unittest
 
 from dsdd.errors import Invalid
 from dsdd.proposals import _validate_tasks, review_impact
 from dsdd.points import Link, Point
-from dsdd.tasks import (_agreement, _apply_agent_files, _check_cancelled_dependencies, _partial_points,
-                        _paths, agreement_usable)
+from dsdd.tasks import (_agreement, _apply_agent_files, _check_cancelled_dependencies, _dependency_changes_approved,
+                        _partial_points, _paths, agreement_usable)
 
 
 class TaskModelTests(unittest.TestCase):
@@ -203,3 +204,36 @@ class TaskModelTests(unittest.TestCase):
         self.assertTrue(agreement_usable(current, original, plan, "server", lambda *_: True))
         followup["cases"] = ["CORE-002"]
         self.assertFalse(agreement_usable(current, original, plan, "server", lambda *_: True))
+
+    def test_later_approved_task_may_change_a_dependency_file(self):
+        from dsdd import git
+        from dsdd.tasks import _dependency_changes_approved
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "repo"
+            path.mkdir()
+            git.run(path, "init", "-b", "main")
+            git.run(path, "config", "user.name", "Fixture")
+            git.run(path, "config", "user.email", "fixture@example.test")
+            (path / "service.py").write_text("one\n")
+            base = git.commit(path, ["service.py"], "dependency base")
+            (path / "extra.py").write_text("extra = True\n")
+            tested = git.commit(path, ["extra.py"], "dependency tested")
+            git.run(path, "checkout", "-b", "approved")
+            (path / "service.py").write_text("two\n")
+            source = git.commit(path, ["service.py"], "approved task")
+            git.run(path, "checkout", "main")
+            git.run(path, "merge", "--ff-only", "approved")
+            destination = git.resolve(path, "HEAD")
+            record = {"branch": "refs/heads/main", "source": source, "destination": tested,
+                      "candidate": destination, "actor": "Owner", "approval": "token"}
+            marker = git.text(git.run(path, "commit-tree", f"{destination}^{{tree}}", "-p", destination,
+                                      "-m", json.dumps(record, sort_keys=True))).strip()
+            git.run(path, "update-ref", f"refs/dsdd/integrations/sample/T02/server/token", marker)
+            repo = SimpleNamespace(name="server", path=path)
+            self.assertTrue(_dependency_changes_approved(repo, tested, destination, {"service.py", "extra.py"}))
+            (path / "service.py").write_text("unapproved\n")
+            rogue = git.commit(path, ["service.py"], "unapproved change")
+            self.assertFalse(_dependency_changes_approved(repo, tested, rogue, {"service.py"}))
+            self.assertEqual(git.resolve(path, "HEAD"), rogue)
+            self.assertEqual(git.resolve(path, "HEAD~1"), destination)
+            self.assertEqual(base, git.resolve(path, f"{tested}^"))
