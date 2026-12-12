@@ -1,9 +1,9 @@
-# Revisión de herencia de Batura: decisiones sobre plan y delivery
+# Revisión de herencia de Origen: decisiones sobre plan y delivery
 
 ## Alcance y estado
 
 Registro de la conversación del 3 de diciembre de 2026 sobre la comparación
-de DSDD con Batura Quality 0.6.0. El objetivo es revisar las diferencias una a
+de DSDD con el plugin de origen. El objetivo es revisar las diferencias una a
 una y decidir qué comportamiento se conserva, adapta o descarta. La presencia
 de una regla en un plan anterior o en la implementación no demuestra por sí
 sola que la persona la haya decidido.
@@ -21,10 +21,10 @@ delivery y su confirmación son distintas, una vista previa no confirma, y los
 cambios pertinentes requieren una nueva confirmación. La persona todavía no ha
 decidido cómo se actualizarán los documentos anteriores.
 
-La comparación usa Batura Quality 0.6.0 instalado y el árbol local de DSDD,
+La comparación usa el plugin de origen instalado y el árbol local de DSDD,
 con cambios sin confirmar. El piloto documenta sesiones independientes reales
 de OpenCode para un recorrido concreto; no acredita equivalencia completa con
-Batura ni compatibilidad de los demás agentes. Los riesgos de implementación
+Origen ni compatibilidad de los demás agentes. Los riesgos de implementación
 identificados en la auditoría anterior son hallazgos por inspección, pendientes
 de reproducción, salvo que su informe indique otra cosa.
 
@@ -33,7 +33,7 @@ de reproducción, salvo que su informe indique otra cosa.
 - Mantener un plan por task y repositorio, y una rama y worktree propios por
   task y repo. Esto permite trabajo paralelo en el mismo repositorio y una
   integración independiente por task.
-- Mantener `dsdd-implement` como skill separada. En Batura la implementación se
+- Mantener `dsdd-implement` como skill separada. En Origen la implementación se
   realiza siguiendo el plan auditado y detallado; no debe describirse como una
   skill independiente de implementación. Queda por precisar qué contexto y
   comprobaciones recibe `dsdd-implement` para seguir fielmente el plan.
@@ -228,7 +228,7 @@ de reproducción, salvo que su informe indique otra cosa.
 
 Se revisaron las dos tablas de la comparación de `plan` y, posteriormente, se
 completó el contraste documental y estático de `deliver` recogido en
-[history/contraste-delivery-batura.md](contraste-delivery-batura.md). El contraste
+[history/contraste-delivery-origen.md](contraste-delivery-origen.md). El contraste
 identifica tareas técnicas y fixtures pendientes; no demuestra equivalencia
 universal ni ejecución real. No reabrir decisiones ya acordadas salvo conflicto
 real o petición de la persona.

@@ -3,12 +3,12 @@
 ## 1. Propósito y estado
 
 Este plan organiza el trabajo del harness para recuperar el comportamiento útil
-de Batura Quality, adaptarlo a las decisiones de DSDD y corregir las lagunas
+del plugin de origen, adaptarlo a las decisiones de DSDD y corregir las lagunas
 identificadas. Es un **plan de trabajo futuro**: que una capacidad figure aquí
 no significa que esté implementada o comprobada. La reorganización del 3 de
 diciembre de 2026 no ejecuta el plan ni acredita su implementación.
 
-Fuentes: [decisiones de la conversación](batura-plan-deliver-decisions.md),
+Fuentes: [decisiones de la conversación](origen-plan-deliver-decisions.md),
 [investigación de riesgos reproducidos](investigacion-riesgos-delivery-resultados.md),
 [revisión independiente del plan](revision-plan-ejecucion.md),
 [plan de seguimiento](follow-up-plan.md),
@@ -93,7 +93,7 @@ No volver a preguntarlas como condición para trabajar en este plan:
   avisos coincidentes. El push requiere indicación de la persona.
 
 El registro detallado conserva el contexto y las respuestas textuales. El
-[contraste adicional de delivery](contraste-delivery-batura.md) está completo
+[contraste adicional de delivery](contraste-delivery-origen.md) está completo
 como análisis documental y estático; sus límites y pruebas pendientes se
 recogen en §7–8. Una diferencia histórica no convierte una opción en una
 decisión de producto ya tomada.
@@ -303,9 +303,9 @@ genuina que no se pueda inferir, formular solo la primera pregunta, con
 recomendación, mientras se completa lo que no dependa de la respuesta. No
 presentar como pendiente una decisión ya registrada en §3–5.
 
-## 7. Contraste de delivery con Batura
+## 7. Contraste de delivery con Origen
 
-El [contraste de delivery](contraste-delivery-batura.md) completa la revisión
+El [contraste de delivery](contraste-delivery-origen.md) completa la revisión
 documental y estática de los puntos que estaban abiertos: retirada de proposal
 bajo D01/D06, recuperación y coordinación de suites/estados, findings
 históricos, impacto sin baseline y cambios de ruta. Sus límites son explícitos:
@@ -314,8 +314,8 @@ real de agentes. Las acciones identificadas se incorporan a §8; no son nuevas
 decisiones de producto pendientes.
 
 La dirección de manuales, regresión, HTML, informes externos, confirmación de
-cierre, sprints y push ya está en [decisiones](batura-plan-deliver-decisions.md).
-No reabrirla por similitud con Batura. No importar automáticamente `force`,
+cierre, sprints y push ya está en [decisiones](origen-plan-deliver-decisions.md).
+No reabrirla por similitud con Origen. No importar automáticamente `force`,
 PRs, sesiones, commits intermedios ni relajar D06 o bloqueos automáticos.
 
 El piloto OpenCode documenta un recorrido real de sesiones independientes,

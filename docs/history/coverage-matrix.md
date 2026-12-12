@@ -3,7 +3,7 @@
 ## Alcance y método
 
 Inventario inicial de los criterios de `remaining-work-plan.md` §5–7 y de
-`../.history/batura-migration.md`, contrastados con tests y el resumen del
+`../.history/origen-migration.md`, contrastados con tests y el resumen del
 piloto. Una referencia a un test identifica cobertura **candidata**: su nombre
 o existencia no acredita todas las variantes del criterio. El resumen del
 piloto informa de 68 tests aprobados, pero el árbol probado tenía cambios sin
@@ -54,19 +54,19 @@ resultado concreto aplicable al árbol que se evalúe.
 | Sesiones independientes, skills, status y validate | Parcial; piloto OpenCode y `test_agents.py`; Codex y Claude pendientes. | Compatibilidad de los tres agentes al final, sin repetir toda la batería. |
 | Catálogo grande y revalidación selectiva | Parcial; `test_large_catalog_revalidates_only_changed_case_and_requirement` y resumen del piloto. | Revisar aserciones y no confundir selección sintética con medida de coste real. |
 
-## Contraste adicional con el inventario de Batura
+## Contraste adicional con el inventario de Origen
 
 | Área | Estado y decisión |
 | --- | --- |
-| Hooks y aviso temprano | Por implementar; decisiones en `follow-up-plan.md` §4. La política de atribución de Batura no se traslada. |
+| Hooks y aviso temprano | Por implementar; decisiones en `follow-up-plan.md` §4. La política de atribución de Origen no se traslada. |
 | Finding y task plan | Por implementar las decisiones nuevas de `follow-up-plan.md` §2; el piloto identifica la falta de incorporación explícita de la decisión al plan. |
 | Concurrencia real de dos deliveries | Parcial; `history/delivery-concurrency-results.md` registra procesos reales, contención, recálculo y reintento, con límites explícitos. Se acordó conservar la coordinación actual. |
 | Instrucciones de repo | Decisión posterior: preservar las existentes en setup; no reinstalar ni sustituir automáticamente por la disposición antigua. Ver `remaining-work-plan.md` §2 y §6. |
-| Stacks y extractores | Parcial: `src/dsdd/inventory.py` identifica FastAPI, Next.js y Compose; hay fallback para otros stacks. No consta cobertura equivalente a cada guía de Batura. Determinar necesidades antes de añadir adaptadores. |
+| Stacks y extractores | Parcial: `src/dsdd/inventory.py` identifica FastAPI, Next.js y Compose; hay fallback para otros stacks. No consta cobertura equivalente a cada guía de Origen. Determinar necesidades antes de añadir adaptadores. |
 | Datos persistidos | Parcial: `skills/dsdd-plan/SKILL.md` y `tasks.py` exigen información cuando la fase declara cambios de datos. Queda por comprobar cómo se detecta la necesidad y la calidad de la verificación. |
 | Catálogo, movimientos e IDs | Parcial; `test_catalog.py` cubre movimientos, reservas y duplicados. No se han contrastado todas las variantes históricas. |
 | Findings archivados | Parcial; `proposals.findings` lee referencias activas y archivadas. Falta vincular pruebas concretas al recorrido completo. |
-| HTML, cuestionarios, sprints y migración de formato anterior | Decisión posterior/documentada de retirada o sustitución; no recuperar automáticamente por comparación con Batura. |
+| HTML, cuestionarios, sprints y migración de formato anterior | Decisión posterior/documentada de retirada o sustitución; no recuperar automáticamente por comparación con Origen. |
 
 ## Ejecución futura y registro
 

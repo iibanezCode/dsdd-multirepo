@@ -331,19 +331,19 @@ con los fixtures.
 
 ## 4. Hooks del harness
 
-El inventario de migración de Batura preveía conservar avisos tempranos mediante
+El inventario de migración de Origen preveía conservar avisos tempranos mediante
 hooks adaptadores, compartiendo diagnósticos con el núcleo y manteniendo en
 este las comprobaciones obligatorias. La comparación posterior documentó que
 DSDD no tenía esos interceptores; las comprobaciones al ejecutar operaciones
 no sustituyen el aviso en el momento de editar o iniciar una sesión. La ausencia
 de hooks adaptados queda como trabajo pendiente, no como decisión de eliminarlos.
 
-Estudiar los cuatro comportamientos de Batura para decidir su adaptación a un
+Estudiar los cuatro comportamientos de Origen para decidir su adaptación a un
 harness genérico: protección antes de editar archivos, comprobación de comandos
 de publicación, diagnóstico tras editar specs o deltas y aviso al iniciar o
 reanudar una sesión. Decidir qué debe hacer cada uno, qué eventos y rutas cubre,
 qué mensajes ofrece y si bloquea o solo informa. Las políticas propias de
-Batura, como la atribución en commits, no se incorporan automáticamente a DSDD.
+Origen, como la atribución en commits, no se incorporan automáticamente a DSDD.
 
 **Protección antes de editar — acordada.** Bloquear la edición directa por el
 agente de archivos cuya protección esté claramente definida, incluidas las
@@ -367,9 +367,9 @@ estado completo en cada inicio o reanudación; el agente puede consultarlo cuand
 lo necesite. Mantener el aviso ligero y aplicarlo donde el entorno soporte el
 evento correspondiente.
 
-**Comandos de publicación — acordado.** No trasladar el hook de Batura que
+**Comandos de publicación — acordado.** No trasladar el hook de Origen que
 impide atribuciones a IA en commits, tags y PR: es una política específica de
-Batura. Si más adelante se identifica otra protección que necesite interceptar
+Origen. Si más adelante se identifica otra protección que necesite interceptar
 comandos, se definirá entonces su alcance y comportamiento.
 
 Diseñar adaptadores para los entornos que soporten los eventos necesarios,

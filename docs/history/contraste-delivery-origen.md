@@ -1,14 +1,13 @@
-# Contraste de delivery: Batura Quality 0.6.0 y DSDD
+# Contraste de delivery: el plugin de origen y DSDD
 
 ## Alcance y fuentes
 
 Contraste del 3 de diciembre de 2026 del flujo `deliver`, incluidos los puntos
 que habían quedado abiertos en `plan-ejecucion-plan-delivery.md` §7. Fuentes:
-el plugin Batura Quality 0.6.0 instalado en
-`~/.claude/plugins/cache/batura/batura-quality/0.6.0`, en particular
+la caché local del plugin de origen, en particular
 `skills/deliver/{SKILL,automated,manual,closing}.md`, `reference/data-model.md`
 §4.14 y `scripts/matrix.py`; el código, skills, pruebas e informes actuales de
-DSDD; y [las decisiones posteriores](batura-plan-deliver-decisions.md).
+DSDD; y [las decisiones posteriores](origen-plan-deliver-decisions.md).
 
 Se revisaron archivos y aserciones; **no se ejecutaron pruebas nuevas ni se
 usaron productos reales**. El árbol de DSDD tiene cambios locales: no atribuir
@@ -19,9 +18,9 @@ equivalencia universal ni compatibilidad real de agentes.
 
 ## Resultado por comportamiento
 
-| Tema | Batura 0.6.0 | DSDD actual y dirección acordada |
+| Tema | Origen 0.6.0 | DSDD actual y dirección acordada |
 | --- | --- | --- |
-| Ciclo | Preparación, pruebas automáticas, manuales y cierre; momentos en sesiones separadas y commits intermedios. Automáticas y manuales pueden hacerse en cualquier orden. | La ejecución actual combina pasos; la dirección acordada permite progreso automático/manual independiente y exige confirmación final después de pruebas, además de D01. No se decidió imponer sesiones ni commits intermedios como Batura. |
+| Ciclo | Preparación, pruebas automáticas, manuales y cierre; momentos en sesiones separadas y commits intermedios. Automáticas y manuales pueden hacerse en cualquier orden. | La ejecución actual combina pasos; la dirección acordada permite progreso automático/manual independiente y exige confirmación final después de pruebas, además de D01. No se decidió imponer sesiones ni commits intermedios como Origen. |
 | Selección y alcance | Selecciona proposals completas y candidatos; controla solapamientos. | DSDD exige proposals completas, candidatos locales e integración aprobada; D01 conserva selección presentada y confirmada separadas, recálculo y re-confirmación cuando cambia el alcance. Una preview no aprueba. |
 | Retirar proposal | Puede retirarse, se conservan resultados y se advierte si su código viaja. | Mantener D06: trabajo excluido o cancelado en historial bloquea incluso revertido; una advertencia no sustituye el bloqueo. Recalcular selección y confirmación; conservar intentos y resultados históricos, reutilizando solo entradas aplicables. No se ha demostrado el recorrido completo de cambio de selección en una delivery en curso. |
 | Findings | Bloqueante impide trabajo afectado; todos deben revisarse antes del cierre. Los demás pueden quedar pendientes durante las pruebas. | El código actual bloquea cualquier finding sin decisión ya en `deliver.py:106–110`. Se acordó permitir preparación/pruebas ante no bloqueantes y exigir review de todos antes de cierre; conservar el bloqueo del trabajo afectado. Ver apartado de historial. |
@@ -45,7 +44,7 @@ alcanzable (`src/dsdd/deliver.py:99–184`, `:220–245`). D01 vincula la
 confirmación al conjunto presentado, y D06 impide entregar código de una
 proposal excluida o task cancelada salvo que una delivery previa acredite su
 inclusión aplicable. Seleccionar un candidato anterior válido puede permitir
-continuar; no convertir la advertencia de Batura en un permiso para eludir D06.
+continuar; no convertir la advertencia de Origen en un permiso para eludir D06.
 
 La evidencia existente `tests/test_delivery_history.py` comprueba, entre otros,
 plan revertido o retirado, candidato anterior y antecedentes entregados
@@ -112,7 +111,7 @@ cambiar por defecto la coordinación de publicación de delivery ya acordada.
 
 ### Selección por impacto sin baseline y cambios de ruta
 
-Batura busca impacto a partir de evidencia, mapa, diff y plan; su cálculo puede
+Origen busca impacto a partir de evidencia, mapa, diff y plan; su cálculo puede
 usar SHAs de `Evidence` cuando falta baseline, y sigue renombrados
 (`reference/data-model.md` §4.14; `scripts/matrix.py:217–295`). En DSDD,
 `_impact` usa el candidato de la última delivery o el baseline del mapa y, si
@@ -137,7 +136,7 @@ diagnóstico y el análisis del agente sin afirmar detección semántica univers
 
 ### Matriz editable y confirmaciones
 
-Batura considera `coverage.yaml` generado y prohíbe editar a mano
+Origen considera `coverage.yaml` generado y prohíbe editar a mano
 `results.yaml`; la decisión del usuario cambia ese flujo: una matriz editable
 en el checkout habitual y resultados automáticos derivados. `Store.atomic` usa
 un reemplazo atómico (`src/dsdd/storage.py:99–108`), pero no es un

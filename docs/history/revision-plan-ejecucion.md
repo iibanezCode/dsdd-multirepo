@@ -3,13 +3,13 @@
 ## Alcance y conclusión
 
 Revisión del 3 de diciembre de 2026 de `plan-ejecucion-plan-delivery.md`,
-contrastada con `batura-plan-deliver-decisions.md`, los planes anteriores, el
-modelo, código y tests actuales, y la documentación local de Batura Quality
+contrastada con `origen-plan-deliver-decisions.md`, los planes anteriores, el
+modelo, código y tests actuales, y la documentación local del plugin de origen
 0.6.0. Es una revisión de diseño y lectura de código: no se ejecutaron pruebas,
 no se consultaron productos reales y no se modificó la implementación.
 
-Nota posterior: el [contraste de delivery](contraste-delivery-batura.md)
-completa los temas de Batura señalados abajo y corrige la afirmación de que un
+Nota posterior: el [contraste de delivery](contraste-delivery-origen.md)
+completa los temas de Origen señalados abajo y corrige la afirmación de que un
 finding necesariamente desaparece tras reiniciar. La
 [investigación dirigida](investigacion-riesgos-delivery-resultados.md) posterior
 reprodujo, con precondiciones simuladas acotadas, que un segundo finding recibe
@@ -191,46 +191,46 @@ ajenos. Probar que cambios materiales invalidan la confirmación final, que
 cambios ajenos no la invalidan sin motivo, que la confirmación de selección D01
 sigue separada y que una edición concurrente no se publique sin revalidación.
 
-## Contraste adicional de delivery con Batura
+## Contraste adicional de delivery con Origen
 
-- **Preparación, automáticas, manuales y cierre:** Batura las presenta como
+- **Preparación, automáticas, manuales y cierre:** Origen las presenta como
   momentos separados y permite automáticas/manuales en cualquier orden. Las
   decisiones recientes piden independencia y confirmación explícita de cierre;
   no exigen copiar sesiones separadas ni commits intermedios. El plan refleja
   esa dirección, pero debe completar las reglas de concurrencia anteriores.
-- **Retirar una proposal:** Batura permite retirarla, conservando resultados y
+- **Retirar una proposal:** Origen permite retirarla, conservando resultados y
   advirtiendo si su código viaja. DSDD aplica D06 y bloquea historial excluido
-  o cancelado incluso revertido. No asumir que una advertencia de Batura
+  o cancelado incluso revertido. No asumir que una advertencia de Origen
   sustituye D06; el plan debe cubrir recálculo de selección, evidencia
   histórica y candidato válido cuando cambie el conjunto de proposals.
-- **Findings:** Batura exige review de todos antes del cierre; DSDD comprueba
+- **Findings:** Origen exige review de todos antes del cierre; DSDD comprueba
   findings sin decisión ya en preparación (`deliver.py:106–110`). El plan dice
   conservar el flujo, pero no cubre el caso de findings históricos tras
   reinicio. Decisión posterior: los findings no bloqueantes pendientes permiten
   preparar y probar, pero todos deben revisarse antes de cerrar; los bloqueantes
   detienen el trabajo afectado. Probar también el acceso a findings históricos.
-- **Pendientes y forzado:** Batura permite ciertas entregas con verificaciones
+- **Pendientes y forzado:** Origen permite ciertas entregas con verificaciones
   pendientes o `--force`. Aquí se acordó omisión explícita de cualquier manual,
   pero una automática pendiente/incompleta bloquea. El plan concilia esta
-  diferencia; no importar el forzado general de Batura.
-- **Referencias al código:** Batura las exige para requisitos cambiados; se
+  diferencia; no importar el forzado general de Origen.
+- **Referencias al código:** Origen las exige para requisitos cambiados; se
   acordó intentar mantenerlas sin bloquear su ausencia. La evidencia de
   ejecución de tests y las aprobaciones son cosas diferentes y no deben
   debilitarse por esa decisión.
-- **Ramas, PR, informes y e2e:** Batura presupone remoto, PR, HTML y soporte
+- **Ramas, PR, informes y e2e:** Origen presupone remoto, PR, HTML y soporte
   e2e; las decisiones recientes mantienen local primero, avisos de push,
   prescinden de HTML e importación de informes, y no piden soporte e2e
   multirrepo. No inferir que se prohíban suites ordinarias con dependencias
   externas ni añadir automáticamente PR o despliegue.
-- **Orden de suites:** Batura ejecuta repos en secuencia por recursos; DSDD
+- **Orden de suites:** Origen ejecuta repos en secuencia por recursos; DSDD
   tiene configuración de recursos exclusivos. El plan conserva suites y
   ejecución, pero no afirma ni prueba equivalencia general de coordinación de
   recursos. Antes de cambiarla, inspeccionar los locks existentes y probar
   solamente las variantes necesarias; no inventar una decisión de producto.
-- **Versión de Batura:** la regla manual normal por módulo es un fallback para
+- **Versión de Origen:** la regla manual normal por módulo es un fallback para
   productos sin inventario, además del impacto por diff y plan; DSDD acordó
   incluir siempre módulo tocado y también impactos identificados. Es una
-  decisión nueva deliberada, no una copia literal de Batura.
+  decisión nueva deliberada, no una copia literal de Origen.
 
 ## Alcance de las pruebas y siguiente paso
 

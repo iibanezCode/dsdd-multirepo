@@ -12,7 +12,7 @@ failing hook never becomes a way to bypass a mandatory check.
 | Before an edit | Rejects direct agent writes to clearly harness-owned files. | Yes, for those paths only |
 | After an edit | Parses a spec-module or proposal delta and shows new grammar diagnostics. | No |
 | Session start or resume | Names the product and shows the status query. | No |
-| Publication commands | Not installed. This is not a DSDD policy and the Batura attribution rule was not ported. | — |
+| Publication commands | Not installed. This is not a DSDD policy and the upstream attribution rule was not ported. | — |
 | Harness version | Never enforced by a hook. The recorded version in `product.yaml` is informational. | No |
 
 The protected paths are defined in `src/dsdd/hooks.py`:

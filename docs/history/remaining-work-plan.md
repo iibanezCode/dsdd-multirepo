@@ -91,7 +91,7 @@ DSDD mantiene el esquema, la validación, los checkouts aislados, la ejecución,
 
 ### 5.0 Retirar la CLI de usuario
 
-- Las skills guían al agente y pueden utilizar scripts auxiliares internos cuando hagan falta, como en Batura Quality. La persona interactúa con el agente y las skills; no se mantiene una CLI de producto que deba aprender o ejecutar. Que un agente invoque un script interno con argumentos no convierte esos argumentos en una CLI de usuario.
+- Las skills guían al agente y pueden utilizar scripts auxiliares internos cuando hagan falta, como en el plugin de origen. La persona interactúa con el agente y las skills; no se mantiene una CLI de producto que deba aprender o ejecutar. Que un agente invoque un script interno con argumentos no convierte esos argumentos en una CLI de usuario.
 - Revisar las capacidades actuales de `workflow.py`, incluidas consultas, validaciones, bloqueos, estado, aprobaciones y reanudación, y decidir cuáles deben conservarse y dónde. Adaptar skills, scripts auxiliares, roles y pruebas sin introducir una arquitectura nueva de entrada por defecto. Retirar o archivar únicamente lo que pertenezca a la CLI de usuario o resulte innecesario tras esa revisión; los antecedentes archivados son históricos y no forman parte del harness activo.
 - Comprobar que las capacidades y garantías acordadas siguen disponibles para las skills, que no se documenta una CLI de usuario y que las pruebas cubren los flujos y la reanudación. Distinguir referencias históricas de instrucciones activas.
 
