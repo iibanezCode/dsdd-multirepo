@@ -11,7 +11,7 @@ from .storage import Store, digest, now, sequence, suite_resource_lock, yaml_dat
 
 
 def _parser():
-    parser = argparse.ArgumentParser(prog="workflow.py", description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, help="directory containing product.yaml")
     parser.add_argument("--state-dir", type=Path, help="local operation state directory")
     parser.add_argument("--json", action="store_true", help="structured output")
