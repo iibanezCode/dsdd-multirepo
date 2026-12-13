@@ -6,6 +6,12 @@ it so commands can discover the product from one of its worktrees. If several
 products match, select one with `--root`. The default state directory is
 `~/.local/state/dsdd`, overridable by `DSDD_STATE_DIR`.
 
+Reading `release/*/release.yaml` uses a disposable index in
+`<state>/release-index/` keyed by blob SHA (state, proposals, candidates,
+`published_at`). It is never written inside the product repos, only holds
+records that passed `shapes.release`, and can be deleted at any time; set
+`DSDD_RELEASE_INDEX=0` to bypass it.
+
 The helper uses exit codes 0 for success, 2 for invalid data, 3 for a blocked
 transition or outstanding approval, and 4 for execution errors. A blocked
 mutation includes an operation ID and `workflow.py resume ID` can pick it up from
