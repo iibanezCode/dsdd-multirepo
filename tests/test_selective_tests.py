@@ -566,5 +566,34 @@ class SelectiveWorkflowTests(TestCase):
         self.assertIn("selected test missing in JUnit: tests.test_a::test_ok", blocked["error"])
 
 
+class GlobMatchTests(TestCase):
+    """The guard matcher must behave like `sh` on every supported Python (no `glob.translate`)."""
+
+    def test_star_question_and_classes_stay_inside_one_segment(self):
+        self.assertTrue(suites.glob_match("tests/test_*openapi*.py", "tests/test_ai_openapi.py"))
+        self.assertTrue(suites.glob_match("tests/test_?em.py", "tests/test_dem.py"))
+        self.assertTrue(suites.glob_match("tests/test_[dh]*.py", "tests/test_health.py"))
+        self.assertFalse(suites.glob_match("tests/test_[!d]*.py", "tests/test_dem.py"))
+        self.assertFalse(suites.glob_match("tests/*.py", "tests/sub/test_x.py"))
+        self.assertFalse(suites.glob_match("tests/test_*.py", "tests/test_x.py/extra"))
+
+    def test_dotfiles_need_an_explicit_dot_and_the_whole_name_must_match(self):
+        self.assertFalse(suites.glob_match("tests/*", "tests/.hidden.py"))
+        self.assertTrue(suites.glob_match("tests/.*.py", "tests/.hidden.py"))
+        self.assertFalse(suites.glob_match("tests/test_*.py", "tests/test_x.pyc"))
+        self.assertFalse(suites.glob_match("*.py", "tests/test_x.py"))
+        self.assertFalse(suites.glob_match("tests/test_dem.py", "tests/Test_dem.py"))
+
+    def test_resolve_guard_uses_the_portable_matcher(self):
+        tree = ["tests/test_ai_openapi.py", "tests/test_auth_contract.py", "tests/test_dem.py", "tests/conftest.py"]
+        files, reason = suites.resolve_guard(tree, ["tests/test_*openapi*.py", "tests/test_*contract*.py", "tests/test_dem.py"])
+        self.assertIsNone(reason)
+        self.assertEqual(files, ["tests/test_ai_openapi.py", "tests/test_auth_contract.py", "tests/test_dem.py"])
+        self.assertIn("matched nothing", suites.resolve_guard(tree, ["tests/test_*security*.py"])[1])
+
+    def test_no_api_newer_than_python_3_11_is_imported(self):
+        self.assertFalse(hasattr(sys.modules["dsdd.suite_runner.suites"], "translate"))
+
+
 if __name__ == "__main__":
     run_tests()

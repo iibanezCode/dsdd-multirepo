@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass, asdict
-from glob import translate
+from fnmatch import fnmatchcase
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -188,6 +188,19 @@ def map_links(select: Select, links) -> tuple[list[str] | None, str | None]:
     return sorted(files), None
 
 
+def glob_match(pattern: str, name: str) -> bool:
+    """Shell-style match: `*`, `?` and `[...]` never cross `/`; dotfiles need an explicit dot.
+
+    Segment by segment on `fnmatchcase`, so it works on every supported Python (`glob.translate`
+    needs 3.13).
+    """
+    parts, segments = pattern.split("/"), name.split("/")
+    if len(parts) != len(segments):
+        return False
+    return all(fnmatchcase(segment, part) and (part.startswith(".") or not segment.startswith("."))
+               for part, segment in zip(parts, segments))
+
+
 def resolve_guard(tree, patterns) -> tuple[list[str], str | None]:
     """Guard files among the repository files `tree`, or `([], reason)` to fall back to full.
 
@@ -197,8 +210,7 @@ def resolve_guard(tree, patterns) -> tuple[list[str], str | None]:
     """
     found = set()
     for pattern in patterns:
-        expression = re.compile(translate(pattern))
-        matched = [name for name in tree if expression.fullmatch(name)]
+        matched = [name for name in tree if glob_match(pattern, name)]
         if not matched:
             return [], f"guard pattern matched nothing: {pattern}"
         found.update(matched)
