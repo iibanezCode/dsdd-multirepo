@@ -9,7 +9,7 @@ import re
 import uuid
 
 from . import contracts as contract_copies
-from . import delivery_matrix, git, proposals, specs, tasks, workspace
+from . import delivery_matrix, git, proposals, releases, specs, tasks, workspace
 from .catalog import Catalog, EVIDENCE, Effect, materialize
 from .errors import Blocked, Invalid
 from .points import JUnit_name, Point, attempt_for, evaluate, from_mapping, mappings, point_signature, suite_point_signature
@@ -210,11 +210,10 @@ def _candidate_plans(product, proposals_list, candidates, previous_candidates=No
     return plan_records
 
 
-def _impact(product, parent, candidates, catalog, plans):
-    release_files = [path for path in git.files(product.root, parent, "release")
-                     if re.fullmatch(r"release/[^/]+/release\.yaml", path)]
-    releases = [read_mapping(product.root, parent, path) for path in release_files]
-    last = max((r for r in releases if r.get("state") == "delivered"),
+def _impact(product, parent, candidates, catalog, plans, records=None):
+    if records is None:
+        records = releases.release_records(product, parent, read=read_mapping)
+    last = max((r for r in records if r.get("state") == "delivered"),
                key=lambda r: r["published_at"], default={})
     baseline = read_mapping(product.root, parent, "specs/_map.yaml", {}).get("baseline", {})
     paths = {}
@@ -267,20 +266,12 @@ def prepare(product: Product, release: str, selected: list[str], requested: dict
             raise Blocked(f"{release} has already been used for different proposals")
         return existing
     candidates = _heads(product, requested)
-    delivered = proposals.delivered(product, parent)
+    records = releases.release_records(product, parent, read=read_mapping)
+    delivered = releases.delivered(records)
     if delivered.intersection(selected):
         raise Blocked("A selected proposal has already been delivered")
     frozen = [proposals.frozen(product, name, at=parent) for name in selected]
-    previous_candidates = {}
-    for path in git.files(product.root, parent, "release"):
-        if not re.fullmatch(r"release/[^/]+/release\.yaml", path):
-            continue
-        record = read_mapping(product.root, parent, path, {})
-        if record.get("state") != "delivered":
-            continue
-        for ref in record.get("proposals", {}):
-            for name, sha in record.get("candidates", {}).items():
-                previous_candidates.setdefault((ref, name), []).append(sha)
+    previous_candidates = releases.previous_candidates(records)
     plans = _candidate_plans(product, frozen, candidates, previous_candidates, store)
     catalog = Catalog.read(product.root, parent)
     catalog.require_valid()
@@ -301,7 +292,7 @@ def prepare(product: Product, release: str, selected: list[str], requested: dict
                 raise Blocked(f"Selected proposals use different contracts under {key}")
             contracts[key] = entry
     touched_modules = {item.spec_module for e in changes.values() for item in (e.before, e.after) if item}
-    affected, untraced = _impact(product, parent, candidates, catalog, plans)
+    affected, untraced = _impact(product, parent, candidates, catalog, plans, records)
     points = {}
     reasons = {}
     for key, point in baseline_points.items():
