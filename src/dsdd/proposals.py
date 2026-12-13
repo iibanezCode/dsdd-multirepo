@@ -57,8 +57,8 @@ def frozen(product: Product, ref: str, *, at: str | None = None) -> Proposal:
         raise Blocked(f"Proposal {ref} has no frozen revision")
     revision = git.text(git.run(product.root, "log", "-1", "--format=%H", head, "--", target))
     directory = f"{location(ref)}/spec-deltas"
-    deltas = {name: git.blob(product.root, revision, name)
-              for name in git.files(product.root, revision, directory) if name.endswith(".md")}
+    deltas = git.blobs(product.root, revision,
+                       [name for name in git.files(product.root, revision, directory) if name.endswith(".md")])
     base = git.resolve(product.root, data["base"])
     contracts = {}
     for key, entry in data.get("contracts", {}).items():
@@ -369,8 +369,8 @@ def findings(product: Product, proposal: Proposal) -> dict[str, dict]:
 
 def _read_deltas(product: Product, parent: str, folder: str, paths: list[Path]):
     if not paths:
-        return {name: git.blob(product.root, parent, name)
-                for name in git.files(product.root, parent, f"{folder}/spec-deltas") if name.endswith(".md")}
+        return git.blobs(product.root, parent,
+                         [name for name in git.files(product.root, parent, f"{folder}/spec-deltas") if name.endswith(".md")])
     output = {}
     for path in paths:
         if not re.fullmatch(rf"delta_{PREFIX}\.md", path.name):
