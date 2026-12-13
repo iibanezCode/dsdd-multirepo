@@ -1,6 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
+import subprocess
 import unittest
 
 from dsdd import git
@@ -74,11 +75,21 @@ class GitCacheTests(unittest.TestCase):
         with self.assertRaises(Invalid):
             git.blob(self.repo, self.sha.upper(), "docs/a.txt")
 
-    def test_absent_files_and_errors_are_not_cached(self):
+    def test_absence_is_cached_only_for_an_existing_full_sha_commit(self):
         self.assertIsNone(git.blob(self.repo, self.sha, "docs/missing.txt"))
+        self.assertIsNone(git.blob(self.repo, self.sha, "nowhere/missing.txt"))
         with self.counted() as run:
             self.assertIsNone(git.blob(self.repo, self.sha, "docs/missing.txt"))
-        self.assertTrue(any(call.args[1] == "ls-tree" for call in run.call_args_list))
+            self.assertIsNone(git.blob(self.repo, self.sha, "docs/other-missing.txt"))
+        run.assert_not_called()
+        missing = "1" * 40
+        for _ in range(2):
+            with self.assertRaises(Blocked):
+                git.blob(self.repo, missing, "docs/a.txt")
+        with self.assertRaises(Invalid):
+            git.blob(self.repo, self.sha[:12], "docs/missing.txt")
+
+    def test_errors_and_missing_commits_are_not_cached(self):
         missing = "0" * 40
         for _ in range(2):
             with self.assertRaises(Blocked):
@@ -103,7 +114,7 @@ class GitCacheTests(unittest.TestCase):
         git.clear_cache()
         with self.counted() as run:
             git.blob(self.repo, self.sha, "docs/a.txt")
-        self.assertGreaterEqual(run.call_count, 3)
+        self.assertGreaterEqual(run.call_count, 3)  # resolve, listing, object
 
     def test_blob_still_checks_type_and_mode(self):
         self.assertEqual(git.blob(self.repo, self.sha, "script.sh"), b"#!/bin/sh\n")
@@ -128,3 +139,122 @@ class GitCacheTests(unittest.TestCase):
         with self.counted() as run:
             self.assertEqual(git.blob(self.repo, second, "copy.txt"), b"content of repo")
         self.assertFalse(any(call.args[1] == "cat-file" for call in run.call_args_list))
+
+
+class GitBatchTests(unittest.TestCase):
+    def setUp(self):
+        git.clear_cache()
+        self.addCleanup(git.clear_cache)
+        self.repo = Path(self.enterContext(TemporaryDirectory())) / "repo"
+        self.repo.mkdir()
+        git.run(self.repo, "init", "-b", "main")
+        git.run(self.repo, "config", "user.name", "Fixture")
+        git.run(self.repo, "config", "user.email", "fixture@example.test")
+        (self.repo / "specs").mkdir()
+        (self.repo / "specs" / "sub").mkdir()
+        (self.repo / "specs" / "sub" / "deep.md").write_text("deep")
+        (self.repo / "specs" / "A.md").write_text("alpha")
+        (self.repo / "specs" / "B.md").write_text("alpha")
+        (self.repo / "specs" / "run.md").write_text("exec")
+        (self.repo / "specs" / "run.md").chmod(0o755)
+        (self.repo / "specs" / "link.md").symlink_to("A.md")
+        (self.repo / "top.txt").write_text("top")
+        git.run(self.repo, "add", "-A")
+        git.run(self.repo, "commit", "-m", "base")
+        self.sha = git.resolve(self.repo, "HEAD")
+
+    def counted(self):
+        return mock.patch.object(git, "run", wraps=git.run)
+
+    def test_batch_matches_individual_reads(self):
+        names = ["specs/A.md", "specs/B.md", "specs/run.md", "specs/absent.md", "top.txt"]
+        batch = git.blobs(self.repo, self.sha, names)
+        git.clear_cache()
+        self.assertEqual(batch, {name: git.blob(self.repo, self.sha, name) for name in names})
+        self.assertEqual(batch["specs/A.md"], b"alpha")
+        self.assertIsNone(batch["specs/absent.md"])
+
+    def test_batch_reads_uncached_objects_in_one_process_and_dedupes_oids(self):
+        with self.counted() as run:
+            git.blobs(self.repo, self.sha, ["specs/A.md", "specs/B.md", "specs/run.md", "top.txt"])
+        reads = [call for call in run.call_args_list if call.args[1] == "cat-file"]
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads[0].args[2], "--batch")
+        with self.counted() as run:
+            git.blobs(self.repo, self.sha, ["specs/A.md", "top.txt"])
+        run.assert_not_called()
+
+    def test_batch_handles_binary_and_empty_content(self):
+        (self.repo / "bin.dat").write_bytes(b"\x00\n\xff\r\n")
+        (self.repo / "empty.txt").write_bytes(b"")
+        git.run(self.repo, "add", "-A")
+        git.run(self.repo, "commit", "-m", "more")
+        sha = git.resolve(self.repo, "HEAD")
+        self.assertEqual(git.blobs(self.repo, sha, ["bin.dat", "empty.txt"]),
+                         {"bin.dat": b"\x00\n\xff\r\n", "empty.txt": b""})
+
+    def test_batch_rejects_non_regular_entries_like_blob(self):
+        for name in ("specs/link.md", "specs/sub"):
+            with self.assertRaises(Invalid):
+                git.blobs(self.repo, self.sha, ["specs/A.md", name])
+            with self.assertRaises(Invalid):
+                git.blob(self.repo, self.sha, name)
+        with self.assertRaises(Invalid):
+            git.blobs(self.repo, self.sha[:12], ["specs/A.md"])
+        with self.assertRaises(Blocked):
+            git.blobs(self.repo, "2" * 40, ["specs/A.md"])
+
+    def test_children_lists_direct_non_tree_entries_from_one_listing(self):
+        with self.counted() as run:
+            names = git.children(self.repo, self.sha, "specs")
+            git.blob(self.repo, self.sha, "specs/A.md")
+        self.assertEqual(sorted(names), ["specs/A.md", "specs/B.md", "specs/link.md", "specs/run.md"])
+        self.assertEqual(sum(call.args[1] == "ls-tree" for call in run.call_args_list), 1)
+        self.assertEqual(git.children(self.repo, self.sha, "nowhere"), [])
+        with self.assertRaises(Invalid):
+            git.children(self.repo, self.sha[:12], "specs")
+
+    def test_root_level_names_use_the_root_listing(self):
+        self.assertEqual(git.blob(self.repo, self.sha, "top.txt"), b"top")
+        self.assertIsNone(git.blob(self.repo, self.sha, "nope.txt"))
+        self.assertIsNone(git.blob(self.repo, self.sha, "top.txt/inside"))
+
+    def test_repositories_do_not_share_listings_or_clear_cache_resets(self):
+        other = self.repo.parent / "other"
+        other.mkdir()
+        git.run(other, "init", "-b", "main")
+        git.run(other, "config", "user.name", "Fixture")
+        git.run(other, "config", "user.email", "fixture@example.test")
+        (other / "specs").mkdir()
+        (other / "specs" / "A.md").write_text("other")
+        git.run(other, "add", "-A")
+        git.run(other, "commit", "-m", "x")
+        other_sha = git.resolve(other, "HEAD")
+        git.blobs(self.repo, self.sha, ["specs/A.md"])
+        self.assertEqual(git.blobs(other, other_sha, ["specs/A.md"]), {"specs/A.md": b"other"})
+        with self.assertRaises(Blocked):
+            git.blobs(other, self.sha, ["specs/A.md"])
+        git.clear_cache()
+        with self.counted() as run:
+            git.blobs(self.repo, self.sha, ["specs/A.md"])
+        self.assertTrue(any(call.args[1] == "cat-file" for call in run.call_args_list))
+
+    def test_batch_leaves_no_child_process_even_on_failure(self):
+        started = []
+        real = subprocess.Popen
+
+        def spy(*args, **kwargs):
+            process = real(*args, **kwargs)
+            started.append(process)
+            return process
+
+        with mock.patch.object(subprocess, "Popen", spy):
+            git.blobs(self.repo, self.sha, ["specs/A.md", "top.txt"])
+            with mock.patch.object(git, "_FULL_SHA", git._FULL_SHA):
+                with self.assertRaises(Blocked):
+                    # an object that vanishes between listing and reading
+                    git._cache[git._key(self.repo, "listing", self.sha, "ghost")] = {
+                        "ghost/x": (b"100644", b"blob", "3" * 40)}
+                    git.blobs(self.repo, self.sha, ["ghost/x"])
+        self.assertTrue(started)
+        self.assertTrue(all(process.poll() is not None for process in started))
