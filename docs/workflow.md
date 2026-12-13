@@ -111,8 +111,9 @@ an optional runner check after setup. A later manifest update uses
   worktree and verifies its plan; supply the sibling `plan.md` (model section
   4.7). `workflow.py implement ready T01 server` obtains the task worktree and
   scope; complete the edits from the skill and submit the result. `--retry`
-  repeats an attempt, `--new-verification` starts a new verification and
-  `--phase ID` scopes the request. An affected, not-yet-implemented task is
+  repeats an attempt, `--new-verification` starts a new verification,
+  `--full-suite` runs the complete suite even if it declares `select` (selective
+  local verification, model section 4.7.3) and `--phase ID` scopes the request. An affected, not-yet-implemented task is
   restarted before planning (model section 4.7.4).
 - `workflow.py finding ready T01 server --summary TEXT --evidence TEXT --blocking`
   records a scoped finding; `--phase ID` and `--affected TASK=REPO` (repeatable)

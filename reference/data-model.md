@@ -47,7 +47,13 @@ defines an argument-array `command`, required relative `junit` paths, optional
 root; `junit` lists required checkout-relative reports. `complete` defaults to
 `[0]`; an explicitly supplied `regression` is boolean and defaults to true.
 `requires` names executables, `exclusive` names serialized resources, and
-`environment` names variables whose value hashes affect reuse. A suite is
+`environment` names variables whose value hashes affect reuse. A suite may also
+declare `select`, an opt-in to selective execution at the end of `implement`
+(§4.7.3): `mapper` (required; `pytest-module` or `path`) and `guard` (optional
+list of repository-relative globs, without `..`, absolute paths, spaces or a
+leading `-`). Its `command` must reference `${DSDD_SELECTED_FILES:-}`. A suite
+without `select` is unchanged: its definition, signature and historical hashes do
+not contain the key. A suite is
 identified as `repo/suite`. Empty or omitted suites do not add a runner.
 A suite runs in an isolated checkout of its repository; its command receives
 that checkout and commit in `DSDD_CHECKOUTS` and `DSDD_CANDIDATES`, and a unique
@@ -237,6 +243,29 @@ Resuming or retrying an operation keeps its configuration specs SHA, and neither
 constitutes an approval. `--retry` repeats an attempt. An explicit new verification
 (`--new-verification`) may pin a later configuration specs SHA to adopt a newer
 suite definition, retaining the candidate code and applicable prior attempts.
+
+Selective local verification. When a suite declares `select`, `implement` runs
+only the test files linked to the task plus the `guard` files, instead of the full
+suite. The files are the pure mapping of the links of the task's `requested`
+points for that repo and suite: `pytest-module` maps classname `tests.test_x` to
+`tests/test_x.py`; `path` maps a classname `dir/x.test.ts(x)` to itself. Files
+(sorted, unique) and the guard files, with each guard glob expanded by the helper
+in the isolated checkout (a glob with no match is ignored), are passed in
+`DSDD_SELECTED_FILES`, space separated. The runner always sets or removes that
+variable in the child environment, so `deliver` and full runs never see an
+exported value. The suite runs in full (variable undefined) when any link cannot
+be mapped, a mapped file is missing from the candidate, the task is the last
+non-cancelled task of its repo in the proposal (every other one is `implemented`
+or `integrated`), the operator passes `--full-suite`, or the suite has no
+`select`. Only a selective attempt adds `inputs["selection"] = {mode: "linked",
+files, guard}` to the signature, so a full attempt is never reused as selective or
+vice versa; the mode, reason and counts are recorded in the attempt's `selection`
+(not in `inputs`). Every linked test must be present in the JUnit; a missing one
+blocks with `selected test missing in JUnit`. Re-verification does not recompute
+the "last task" decision, which changes over time: it takes the recorded
+selection and checks that the files mapped from the current links are among the
+recorded ones and that the guard equals the pinned definition. `--retry` repeats
+the same selection. `deliver` always runs complete suites.
 
 #### 4.7.4 Restart and cancelled dependencies
 

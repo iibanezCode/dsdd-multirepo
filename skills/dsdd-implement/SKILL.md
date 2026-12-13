@@ -27,7 +27,10 @@ advisory; follow the helper's mandatory checks even when a hook is absent. See
 Task verification uses automated tests linked to the task contribution and
 the implementation assessment. Manual product validation belongs to delivery;
 do not request manual task results. To adopt a newer suite definition, start a
-new verification explicitly with `--new-verification`.
+new verification explicitly with `--new-verification`. A suite that declares
+`select` runs only the linked test files plus its guard, except for the last task
+of the repo in the proposal; add `--full-suite` to force the complete suite and
+do not edit `DSDD_SELECTED_FILES` (§4.7.3).
 
 When the task is implemented, run `workflow.py integrate REF TASK REPO --auto`
 without asking the user. The helper runs every integration check (dependencies
