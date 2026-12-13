@@ -100,19 +100,55 @@ def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict
     return digest(inputs), inputs
 
 
-def _run(command, cwd: Path, env: dict, log, resource_fds=()):
+DEFAULT_SUITE_TIMEOUT = 1800.0
+TIMEOUT_ENV = "DSDD_SUITE_TIMEOUT"
+
+
+def suite_timeout(environ=None) -> float | None:
+    """Wall-clock limit of one suite attempt, in seconds; `None` disables it.
+
+    It is an execution policy of the host, not part of the suite definition: it
+    never enters `asdict(suite)` or the attempt signature.
+    """
+    raw = (os.environ if environ is None else environ).get(TIMEOUT_ENV)
+    if raw is None or not raw.strip():
+        return DEFAULT_SUITE_TIMEOUT
+    try:
+        value = float(raw)
+    except ValueError:
+        value = float("nan")
+    if not value >= 0 or value == float("inf"):
+        raise Invalid(f"{TIMEOUT_ENV}: expected a number of seconds (0 disables the limit), got {raw!r}")
+    return value or None
+
+
+def _terminate(process) -> None:
+    """Stop the whole process group: SIGTERM, a grace period, then SIGKILL."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=3)
+    except (ProcessLookupError, subprocess.TimeoutExpired):
+        pass
+    try:  # descendants may outlive (or ignore SIGTERM after) the group leader
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
+def _run(command, cwd: Path, env: dict, log, resource_fds=(), timeout=None) -> tuple[int, bool]:
+    """Run a command in its own session; return (exit code, timed out)."""
     process = subprocess.Popen(command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL, start_new_session=True, pass_fds=tuple(resource_fds))
     try:
-        return process.wait()
+        return process.wait(timeout=timeout), False
+    except subprocess.TimeoutExpired:
+        _terminate(process)
+        log.write(f"\n[dsdd] Suite timed out after {timeout:g} s; its process group was terminated\n".encode())
+        log.flush()
+        return process.returncode, True
     except BaseException:
-        try:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.wait(timeout=3)
-        except (ProcessLookupError, subprocess.TimeoutExpired):
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+        _terminate(process)
         raise
 
 
@@ -175,6 +211,7 @@ def _diagnose_duplicates(record: dict) -> None:
 def execute(store: Store, product: Product, namespace: str, suite: Suite,
             candidates: dict[str, str], contracts: dict, *, retry=False, specs_sha=None) -> dict:
     key, inputs = signature(suite, candidates, contracts)
+    timeout = suite_timeout()
     base = f"attempts/{namespace}/{key}"
     lease = f"{product.key}/{namespace}/{suite.repo}/{suite.name}"
     with ExitStack() as lease_scope:
@@ -196,6 +233,7 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
             store.write(f"{base}/index.json", attempts)
         if attempts and not retry:
             return attempts[-1]
+        previous = attempts[-1] if attempts else None
         attempt_id = uuid.uuid4().hex[:16]
         artifact_dir = f"{base}/{attempt_id}"
         folder = inside(store.path, artifact_dir)
@@ -203,6 +241,13 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         record = {"id": attempt_id, "started": now(), "state": "running", "complete": False,
                   "artifact_dir": artifact_dir, "inputs": inputs, "reports": {}, "tests": [],
                   "specs_sha": specs_sha}
+        warning = None
+        if previous:
+            record["retry_of"] = previous["id"]
+            if previous["complete"]:
+                warning = (f"Retry of attempt {previous['id']} that was already complete; "
+                           "the same signature is being run again")
+                record["warnings"] = [warning]
         attempts.append(record)
         store.write(f"{base}/index.json", attempts)
         try:
@@ -221,9 +266,16 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                     if path.is_file():
                         path.unlink()
                 log = stack.enter_context((folder / "suite.log").open("wb"))
-                record["exit_code"] = _run(suite.command, cwd, env, log, resource_fds)
-                record["complete"] = record["exit_code"] in suite.complete
-                if not record["complete"]:
+                if warning:
+                    log.write(f"[dsdd] warning: {warning}\n".encode())
+                    log.flush()
+                record["exit_code"], timed_out = _run(suite.command, cwd, env, log, resource_fds, timeout)
+                record["complete"] = record["exit_code"] in suite.complete and not timed_out
+                if timed_out:
+                    record.update(timed_out=True, timeout_s=timeout,
+                                  diagnostic=f"Suite timed out after {timeout:g} s and was terminated "
+                                             f"(exit {record['exit_code']})")
+                elif not record["complete"]:
                     record["diagnostic"] = f"Incomplete suite exit {record['exit_code']}"
                 for index, name in enumerate(suite.junit):
                     report_path = inside(cwd, name)
