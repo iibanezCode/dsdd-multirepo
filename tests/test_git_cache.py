@@ -278,3 +278,83 @@ class GitBatchTests(unittest.TestCase):
         self.assertEqual(git.files(self.repo, self.sha, "nowhere"), [])
         self.assertEqual(git.blob(self.repo, self.sha, "specs/A.md"), b"alpha")
         self.assertIsNone(git.blob(self.repo, self.sha, "nowhere/x"))
+
+
+class RefSnapshotTests(unittest.TestCase):
+    def setUp(self):
+        git.clear_cache()
+        self.addCleanup(git.clear_cache)
+        self.repo = Path(self.enterContext(TemporaryDirectory())) / "repo"
+        self.repo.mkdir()
+        git.run(self.repo, "init", "-b", "main")
+        git.run(self.repo, "config", "user.name", "Fixture")
+        git.run(self.repo, "config", "user.email", "fixture@example.test")
+        (self.repo / "f.txt").write_text("one")
+        git.run(self.repo, "add", "-A")
+        git.run(self.repo, "commit", "-m", "one")
+        self.first = git.resolve(self.repo, "HEAD")
+        git.run(self.repo, "update-ref", "refs/dsdd/findings/p/t/r/a", self.first)
+        git.run(self.repo, "update-ref", "refs/dsdd/findings/p/t/r/b", self.first)
+        git.run(self.repo, "tag", "-a", "-m", "tag", "v1", self.first)
+
+    def counted(self):
+        return mock.patch.object(git, "run", wraps=git.run)
+
+    def test_branch_lookups_use_one_for_each_ref_inside_the_scope_only(self):
+        with git.ref_snapshot():
+            with self.counted() as run:
+                self.assertEqual(git.resolve(self.repo, "refs/heads/main"), self.first)
+                self.assertEqual(git.resolve(self.repo, "refs/heads/main"), self.first)
+                self.assertIsNone(git.resolve(self.repo, "refs/heads/nope", required=False))
+                with self.assertRaises(Blocked):
+                    git.resolve(self.repo, "refs/heads/nope")
+            self.assertEqual([call.args[1] for call in run.call_args_list], ["for-each-ref"])
+        with self.counted() as run:
+            git.resolve(self.repo, "refs/heads/main")
+        self.assertEqual([call.args[1] for call in run.call_args_list], ["rev-parse"])
+
+    def test_snapshot_is_not_reused_by_a_later_scope(self):
+        with git.ref_snapshot():
+            self.assertEqual(git.resolve(self.repo, "refs/heads/main"), self.first)
+        (self.repo / "f.txt").write_text("two")
+        git.run(self.repo, "commit", "-am", "two")
+        second = git.run(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        with git.ref_snapshot():
+            self.assertEqual(git.resolve(self.repo, "refs/heads/main"), second)
+
+    def test_names_outside_the_safe_form_and_non_commits_go_to_git(self):
+        with git.ref_snapshot():
+            with self.counted() as run:
+                self.assertEqual(git.resolve(self.repo, "main"), self.first)
+                self.assertEqual(git.resolve(self.repo, "HEAD"), self.first)
+                self.assertEqual(git.resolve(self.repo, "refs/tags/v1"), self.first)  # annotated tag, peeled by git
+            self.assertEqual(sum(call.args[1] == "rev-parse" for call in run.call_args_list), 3)
+
+    def test_refs_by_prefix_match_git_and_abbreviated_sha_still_invalid(self):
+        direct = git.refs(self.repo, "refs/dsdd/findings/p/t/r/")
+        with git.ref_snapshot():
+            self.assertEqual(git.refs(self.repo, "refs/dsdd/findings/p/t/r/"), direct)
+            self.assertEqual(git.refs(self.repo, "refs/dsdd/findings/p/t/zzz/"), {})
+            with self.assertRaises(Invalid):
+                git.blob(self.repo, self.first[:10], "f.txt")
+        self.assertEqual(set(direct), {"refs/dsdd/findings/p/t/r/a", "refs/dsdd/findings/p/t/r/b"})
+
+    def test_snapshots_are_per_repository_and_cleared(self):
+        other = self.repo.parent / "other"
+        other.mkdir()
+        git.run(other, "init", "-b", "main")
+        with git.ref_snapshot():
+            self.assertEqual(git.resolve(self.repo, "refs/heads/main"), self.first)
+            self.assertIsNone(git.resolve(other, "refs/heads/main", required=False))
+            git.clear_cache()
+            with self.counted() as run:
+                git.resolve(self.repo, "refs/heads/main")
+            self.assertEqual([call.args[1] for call in run.call_args_list], ["for-each-ref"])
+
+    def test_last_commit_seeds_resolution_without_accepting_garbage(self):
+        found = git.last_commit(self.repo, "refs/heads/main", "f.txt")
+        self.assertEqual(found, self.first)
+        with self.counted() as run:
+            self.assertEqual(git.resolve(self.repo, found), self.first)
+        run.assert_not_called()
+        self.assertEqual(git.last_commit(self.repo, "refs/heads/main", "absent.txt"), "")
