@@ -12,13 +12,15 @@ from .storage import Store, digest, identifier, string, yaml_bytes, yaml_data
 from .workspace import Product
 
 
-def evidence(product: Product, document, candidates: dict, *, required=True, diagnostics=None):
+def evidence(product: Product, document, candidates: dict, *, required=True, diagnostics=None, replaced=frozenset()):
     def issue(message):
         if diagnostics is None:
             raise Blocked(message)
         diagnostics.append(message)
 
     for item in document.items:
+        if item.id in replaced:
+            continue
         lines = item.parts.get("Evidence", ())
         if item.kind == "requirement" and required and not lines:
             issue(f"{item.id}: missing code evidence")

@@ -499,7 +499,11 @@ def compose(product: Product, store: Store, operation: dict, ref: str, *, file: 
         if module in catalog.documents and map_data["spec_modules"].get(module, {}).get("state") != "closed":
             raise Blocked(f"Close catalog module {module} before freezing")
         if module in catalog.documents:
-            specs.evidence(product, catalog.documents[module], heads)
+            # An item the proposal modifies or removes is replaced by its delta, and
+            # its citations may point at code this very proposal rewrote; deliver
+            # validates the evidence of the materialized document.
+            specs.evidence(product, catalog.documents[module], heads,
+                           replaced={key for key, effect in changes.items() if effect.operation != "new"})
     point_data = from_mapping(data.get("points", []))
     contracts = data.get("contracts", {})
     if not isinstance(contracts, dict):

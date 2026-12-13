@@ -121,6 +121,30 @@ class ImpactTests(TestCase):
             self.assertEqual(len(diagnostics), 1)
             self.assertIn('cannot be resolved', diagnostics[0])
 
+    def test_replaced_items_are_exempt_from_evidence_validation(self):
+        from tempfile import TemporaryDirectory
+        from dsdd import git, specs
+        with TemporaryDirectory() as temp:
+            repo = Path(temp)
+            git.run(repo, 'init', '-b', 'main')
+            git.run(repo, 'config', 'user.name', 'Fixture')
+            git.run(repo, 'config', 'user.email', 'fixture@example.test')
+            (repo / 'tokens.css').write_text('@media (prefers-color-scheme: dark) {}\n')
+            base = git.commit(repo, ['tokens.css'], 'evidence')
+            (repo / 'tokens.css').write_text(':root {}\n')
+            candidate = git.commit(repo, ['tokens.css'], 'drop media query')
+            product = SimpleNamespace(resolve_repo=lambda name: SimpleNamespace(path=repo))
+            citation = f'- **Evidence** (internal): server@{base} tokens.css:1 · prefers-color-scheme'
+            document = SimpleNamespace(items=[
+                SimpleNamespace(id='NAV-R05', kind='requirement', parts={'Evidence': (citation,)}),
+                SimpleNamespace(id='NAV-R06', kind='requirement', parts={'Evidence': (citation,)}),
+            ])
+            with self.assertRaisesRegex(Blocked, 'NAV-R05: evidence symbol'):
+                specs.evidence(product, document, {'server': candidate})
+            with self.assertRaisesRegex(Blocked, 'NAV-R06: evidence symbol'):
+                specs.evidence(product, document, {'server': candidate}, replaced={'NAV-R05'})
+            specs.evidence(product, document, {'server': candidate}, replaced={'NAV-R05', 'NAV-R06'})
+
     def test_delivery_preserves_unresolved_map_entries_and_reports_them(self):
         from tempfile import TemporaryDirectory
         from dsdd import git
