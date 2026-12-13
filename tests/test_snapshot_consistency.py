@@ -77,6 +77,12 @@ class ConsistencyTests(TestCase):
         self.assertEqual(result['exit_code'],5);numbers=[int(x) for x in pid.read_text().splitlines()];self.assertEqual(len(numbers),8)
         for number in numbers:
             with self.assertRaises(ProcessLookupError):os.kill(number,0)
+    def test_batched_object_reads_by_full_id_are_immutable_and_others_rejected(self):
+        reader=Reader(self.product,self.store,time.monotonic()+10);_,table,branches=reader.fingerprint();oid=self.git('rev-parse',self.first+':a')
+        with reader.pinned(table,branches):
+            self.assertEqual(git.run(self.repo,'cat-file','--batch',data=(oid+'\n').encode()).stdout,f'{oid} blob 3\none\n'.encode());self.assertEqual(len(reader.cache),1)
+            with self.assertRaises(UnpinnedRead):git.run(self.repo,'cat-file','--batch',data=b'main:a\n')
+            with self.assertRaises(UnpinnedRead):git.run(self.repo,'cat-file','--batch',data=oid[:10].encode()+b'\n')
     def test_cache_is_attempt_local(self):
         reader=Reader(self.product,self.store,time.monotonic()+10);_,table,branches=reader.fingerprint()
         with reader.pinned(table,branches):
