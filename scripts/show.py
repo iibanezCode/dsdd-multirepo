@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.15"
 # dependencies = ["PyYAML==6.0.3"]
 # ///
 """Selectively read DSDD model sections, catalog items, and task deltas."""

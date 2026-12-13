@@ -17,7 +17,9 @@ import yaml
 from .errors import Blocked, Invalid
 
 
-class _Loader(yaml.SafeLoader):
+class _Strict:
+    """Mapping rules shared by the pure-Python and libyaml loaders."""
+
     def construct_mapping(self, node, deep=False):
         self.flatten_mapping(node)
         mapping = {}
@@ -31,10 +33,25 @@ class _Loader(yaml.SafeLoader):
         return mapping
 
 
-_Loader.yaml_implicit_resolvers = {
-    key: [item for item in values if item[0] != "tag:yaml.org,2002:timestamp"]
-    for key, values in yaml.SafeLoader.yaml_implicit_resolvers.items()
-}
+def _without_timestamps(loader):
+    return {key: [item for item in values if item[0] != "tag:yaml.org,2002:timestamp"]
+            for key, values in loader.yaml_implicit_resolvers.items()}
+
+
+class _PythonLoader(_Strict, yaml.SafeLoader):
+    pass
+
+
+_PythonLoader.yaml_implicit_resolvers = _without_timestamps(yaml.SafeLoader)
+
+if getattr(yaml, "__with_libyaml__", False) and hasattr(yaml, "CSafeLoader"):
+    class _NativeLoader(_Strict, yaml.CSafeLoader):
+        pass
+
+    _NativeLoader.yaml_implicit_resolvers = _without_timestamps(yaml.CSafeLoader)
+    _Loader = _NativeLoader
+else:
+    _Loader = _PythonLoader
 
 
 def yaml_data(source: str | bytes, name: str) -> dict:
