@@ -35,6 +35,9 @@ class Reader:
                 revision_args=revision_args[1:]
             expected=2 if args[0]=='merge-base' else 1
             immutable=(len(revision_args)==expected and all(re.fullmatch(r'[0-9a-f]{40,64}(?:\^[0-9]+|~[0-9]+)?(?:\^\{commit\})?',v) for v in revision_args))
+            if args==('cat-file','--batch') and data is not None:
+                # Batched object reads by full object ID are immutable like the single read.
+                immutable=all(re.fullmatch(r'[0-9a-f]{40,64}',line) for line in data.decode(errors='replace').split('\n') if line)
             if self.active and not immutable:
                 raise UnpinnedRead(f'Unpinned Git revision: {args}')
 
