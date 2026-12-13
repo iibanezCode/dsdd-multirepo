@@ -212,13 +212,44 @@ def _last_repo_task(product: Product, proposal: proposals.Proposal, repository: 
 
 def _check_selected_tests(selection: dict | None, attempt: dict, links: list[Link]) -> None:
     """Name the linked tests a selective run failed to report, instead of a generic pending."""
-    if not selection or selection.get("mode") != "linked" or not attempt.get("complete"):
+    if not selection or selection.get("mode") != "linked":
         return
     reported = {(test["classname"], JUnit_name(test["name"])) for test in attempt.get("tests", [])}
     missing = [f"{link.classname}::{link.name}" for link in links
                if (link.classname, JUnit_name(link.name)) not in reported]
     if missing:
-        raise Blocked(f"Local verification is incomplete: selected test missing in JUnit: {', '.join(missing)}")
+        extra = f" (attempt: {attempt['diagnostic']})" if attempt.get("diagnostic") else ""
+        raise Blocked(f"Local verification is incomplete: selected test missing in JUnit: {', '.join(missing)}{extra}")
+
+
+def _decide_selection(store, operation, namespace, suite, links, *, retry, full_suite, compute):
+    """The selection of an attempt, kept across `resume` (operation) and `--retry` (store).
+
+    The saved decision is reused only while the deterministic part still holds: every file
+    mapped from the current links must be among the saved ones and the guard must match
+    the definition. Otherwise it is recomputed and the reason is recorded.
+    """
+    if suite.select is None:
+        return None
+    name = f"selections/{namespace}/{suite.name}.json"
+    steps = operation["steps"].setdefault("selection", {})
+    saved = steps.get(suite.name) or (store.read(name) if retry else None)
+    discarded = None
+    if saved and not full_suite:
+        if saved.get("mode") == "full":
+            return saved
+        files, _ = suites.map_links(suite.select, links)
+        if (files is not None and isinstance(saved.get("files"), list) and set(files) <= set(saved["files"])
+                and saved.get("guard") == list(suite.select.guard)):
+            return saved
+        discarded = "saved selection is not coherent with the current links or guard"
+    decision = compute()
+    if discarded:
+        decision = {**decision, "recomputed": discarded}
+    steps[suite.name] = decision
+    store.save_operation(operation)
+    store.write(name, decision)
+    return decision
 
 
 def verify_local_evidence(product, store, proposal, repository, task, plan):
@@ -959,8 +990,7 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
             if (repo, link.suite) not in configured:
                 raise Blocked(f"Missing suite {repo}/{link.suite} for {point.key}")
     evidence = {}
-    selections = {}
-    last_task = None
+    last_task = []
     for point in requested:
         for link in (test for test in point.links if test.repo == repo):
             key = (repo, link.suite)
@@ -975,12 +1005,19 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
             scope_contracts = {"contracts": applicable_contracts,
                                "points": {p.key: point_signature(p, candidates, applicable_contracts) for p in assigned}}
             if key not in evidence:
-                if configured[key].select is not None and last_task is None:
-                    last_task = _last_repo_task(product, proposal, repository, task)
-                selection = suites.plan_selection(
-                    configured[key], _suite_links(assigned, repo, link.suite), last_task=bool(last_task),
-                    full_suite=full_suite, exists=lambda name: git.blob(repository.path, candidate, name) is not None)
-                selections[key] = selection
+                suite_links = _suite_links(assigned, repo, link.suite)
+
+                def compute(suite=configured[key], suite_links=suite_links):
+                    if not last_task:
+                        last_task.append(_last_repo_task(product, proposal, repository, task))
+                    return suites.plan_selection(
+                        suite, suite_links, last_task=last_task[0], full_suite=full_suite,
+                        exists=lambda name: git.blob(repository.path, candidate, name) is not None,
+                        tree=git.files(repository.path, candidate))
+
+                selection = _decide_selection(store, operation, f"{product.key}-{ref}-{task}-{repo}",
+                                              configured[key], suite_links, retry=retry,
+                                              full_suite=full_suite, compute=compute)
                 evidence[key] = suites.execute(store, product, f"{product.key}-{ref}-{task}-{repo}",
                                                configured[key], candidates, scope_contracts, retry=retry,
                                                specs_sha=specs_sha, selection=selection)

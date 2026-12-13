@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass, asdict
-from glob import glob
+from glob import translate
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -50,6 +50,7 @@ class SelectiveSuite(Suite):
 
 
 SELECTED_ENV = "DSDD_SELECTED_FILES"
+TOKEN = "${DSDD_SELECTED_FILES:-}"
 MAPPERS = {
     "pytest-module": re.compile(r"tests\.(test_\w+)"),
     "path": re.compile(r"[\w./-]+\.test\.tsx?"),
@@ -70,9 +71,35 @@ def _select(raw, label, command):
         if (pattern.startswith(("/", "-")) or ".." in pattern.split("/") or "\\" in pattern
                 or re.search(r"\s", pattern)):
             raise Invalid(f"{label} select guard: expected a repository-relative glob without spaces, got {pattern!r}")
-    if not any(SELECTED_ENV in part for part in command):
-        raise Invalid(f"{label} select: the command must reference ${SELECTED_ENV}")
+    for pattern in guard:
+        if all(part in {"", ".", "*", "**"} for part in pattern.split("/")):
+            raise Invalid(f"{label} select guard: {pattern!r} would match the whole repository")
+    if not any(TOKEN in part for part in command):
+        raise Invalid(f"{label} select: the command must contain the literal {TOKEN}")
+    for part in command:
+        start = part.find(TOKEN)
+        while start >= 0:
+            if _quoted(part, start):
+                raise Invalid(f"{label} select: {TOKEN} must not be inside quotes "
+                              "(the file list would not be split into arguments)")
+            start = part.find(TOKEN, start + 1)
     return Select(mapper, guard)
+
+
+def _quoted(text: str, index: int) -> bool:
+    """True when `index` falls inside single or double quotes of a shell fragment."""
+    state = None
+    position = 0
+    while position < index:
+        char = text[position]
+        if state != "'" and char == "\\":
+            position += 1
+        elif state is None and char in "'\"":
+            state = char
+        elif state == char:
+            state = None
+        position += 1
+    return state is not None
 
 
 def _strings(raw, label):
@@ -161,7 +188,28 @@ def map_links(select: Select, links) -> tuple[list[str] | None, str | None]:
     return sorted(files), None
 
 
-def plan_selection(suite: Suite, links, *, last_task: bool, full_suite: bool, exists=None) -> dict | None:
+def resolve_guard(tree, patterns) -> tuple[list[str], str | None]:
+    """Guard files among the repository files `tree`, or `([], reason)` to fall back to full.
+
+    Matching follows shell globbing (`*` does not cross `/`, dotfiles need an explicit dot).
+    A pattern matching nothing is never ignored: the caller runs the full suite. Names with
+    blanks cannot travel in a space separated variable; names starting with `-` get `./`.
+    """
+    found = set()
+    for pattern in patterns:
+        expression = re.compile(translate(pattern))
+        matched = [name for name in tree if expression.fullmatch(name)]
+        if not matched:
+            return [], f"guard pattern matched nothing: {pattern}"
+        found.update(matched)
+    for name in sorted(found):
+        if re.search(r"\s", name):
+            return [], f"guard file name contains whitespace: {name!r}"
+    return sorted(f"./{name}" if name.startswith("-") else name for name in found), None
+
+
+def plan_selection(suite: Suite, links, *, last_task: bool, full_suite: bool, exists=None,
+                   tree=None) -> dict | None:
     """Decide how a suite runs for one task: `None` (no `select`), full, or linked."""
     if suite.select is None:
         return None
@@ -175,17 +223,12 @@ def plan_selection(suite: Suite, links, *, last_task: bool, full_suite: bool, ex
     missing = [name for name in files if exists is not None and not exists(name)]
     if missing:
         return {"mode": "full", "reason": f"mapped test files missing from the candidate: {', '.join(missing)}"}
+    if tree is not None:
+        _, reason = resolve_guard(tree, suite.select.guard)
+        if reason:
+            return {"mode": "full", "reason": reason}
     return {"mode": "linked", "files": files, "guard": list(suite.select.guard),
             "linked": len(set(links)), "reason": None}
-
-
-def expand_guard(cwd: Path, patterns) -> list[str]:
-    """Existing paths matching the guard globs, sorted. A glob with no match is ignored
-    (left to the shell it would reach the runner as a literal missing file)."""
-    found = set()
-    for pattern in patterns:
-        found.update(glob(pattern, root_dir=cwd))
-    return sorted(found)
 
 
 def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict,
@@ -348,7 +391,7 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                   "artifact_dir": artifact_dir, "inputs": inputs, "reports": {}, "tests": [],
                   "specs_sha": specs_sha}
         if selection:
-            record["selection"] = {name: selection[name] for name in ("mode", "reason", "linked", "files", "guard")
+            record["selection"] = {name: selection[name] for name in ("mode", "reason", "linked", "files", "guard", "recomputed")
                                    if selection.get(name) is not None}
         warning = None
         if previous:
@@ -370,7 +413,10 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                 # Always set or removed: an exported value must never leak into a full run.
                 env.pop(SELECTED_ENV, None)
                 if inputs.get("selection"):
-                    guarded = expand_guard(cwd, inputs["selection"]["guard"])
+                    guarded, why = resolve_guard(git.files(repo.path, candidates[repo.name]),
+                                                 inputs["selection"]["guard"])
+                    if why:
+                        raise Blocked(f"Selective run impossible: {why}")
                     chosen = list(dict.fromkeys([*inputs["selection"]["files"], *guarded]))
                     env[SELECTED_ENV] = " ".join(chosen)
                     record["selection"]["guard_files"] = guarded
