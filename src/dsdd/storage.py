@@ -114,6 +114,54 @@ def atomic(path: Path, content: bytes) -> None:
 ORPHAN_AGE_MINUTES = 60
 
 
+def lock_path(state: Path, name: str) -> Path:
+    return state / "locks" / f"{digest(name)}.lock"
+
+
+def lock_state(state: Path, name: str) -> str:
+    """Probe a lock without creating it: "absent", "free" or "held".
+
+    Unlike :meth:`Store.lock` this never creates the file or its directory, and
+    the shared lock is dropped as soon as the descriptor is closed.
+    """
+    try:
+        fd = os.open(lock_path(state, name), os.O_RDONLY)
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "held"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except OSError:
+        return "held"
+    else:
+        return "free"
+    finally:
+        os.close(fd)
+
+
+def orphaned(state: Path, record: dict, *, age_fallback=True, at: datetime | None = None) -> bool:
+    """True when a `running` record has no live process behind it.
+
+    A free lock file means its holder died. A missing lock file means "alive",
+    except (with `age_fallback`) once the record is older than ORPHAN_AGE_MINUTES.
+    """
+    if not isinstance(record, dict) or record.get("state") != "running" or not isinstance(record.get("id"), str):
+        return False
+    found = lock_state(state, f"operation/{record['id']}")
+    if found != "absent":
+        return found == "free"
+    if not age_fallback:
+        return False
+    try:
+        updated = datetime.fromisoformat(str(record["updated"]).replace("Z", "+00:00"))
+        if updated.utcoffset() is None:
+            return False
+    except (KeyError, ValueError):
+        return False
+    return (at or datetime.now(timezone.utc)) - updated > timedelta(minutes=ORPHAN_AGE_MINUTES)
+
+
 class Store:
     def __init__(self, path: Path | None = None):
         default = Path.home() / ".local" / "state" / "dsdd"
@@ -145,47 +193,13 @@ class Store:
             yield
 
     def lock_path(self, name: str) -> Path:
-        return self.path / "locks" / f"{digest(name)}.lock"
+        return lock_path(self.path, name)
 
     def lock_state(self, name: str) -> str:
-        """Probe a lock without creating it: "absent", "free" or "held".
-
-        Unlike :meth:`lock` this never creates the file or its directory, and
-        the shared lock is dropped as soon as the descriptor is closed.
-        """
-        try:
-            fd = os.open(self.lock_path(name), os.O_RDONLY)
-        except FileNotFoundError:
-            return "absent"
-        except OSError:
-            return "held"
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return "held"
-            except OSError:
-                return "held"
-            return "free"
-        finally:
-            os.close(fd)
+        return lock_state(self.path, name)
 
     def orphaned(self, record: dict, *, age_fallback=True, at: datetime | None = None) -> bool:
-        """True when a `running` record has no live process behind it."""
-        if not isinstance(record, dict) or record.get("state") != "running" or not isinstance(record.get("id"), str):
-            return False
-        state = self.lock_state(f"operation/{record['id']}")
-        if state != "absent":
-            return state == "free"
-        if not age_fallback:
-            return False
-        try:
-            updated = datetime.fromisoformat(str(record["updated"]).replace("Z", "+00:00"))
-            if updated.utcoffset() is None:
-                return False
-        except (KeyError, ValueError):
-            return False
-        return (at or datetime.now(timezone.utc)) - updated > timedelta(minutes=ORPHAN_AGE_MINUTES)
+        return orphaned(self.path, record, age_fallback=age_fallback, at=at)
 
     def start(self, command: str, args: list[str], cwd: Path, product: Path | None,
               *, task: str | None = None, supersede_key: str | None = None) -> str:

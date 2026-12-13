@@ -53,6 +53,20 @@ class OperationSupersessionTests(unittest.TestCase):
         self.assertEqual(record["superseded_by"], new)
         self.assertIn("superseded_at", record)
 
+    def test_records_without_task_fall_back_to_args_and_unparseable_args_are_kept(self):
+        legacy = self.start(state="blocked")
+        broken = self.start(state="blocked")
+        for operation, update in ((legacy, {"task": None}), (broken, {"task": None, "args": ["--bogus"]})):
+            record = self.store.operation(operation)
+            record.pop("supersede_key", None)
+            record.update(update)
+            self.store.write(f"operations/{operation}.json", record)
+        new = self.start(state="running")
+        with redirect_stderr(StringIO()):
+            cli._supersede(self.store, self.parser, self.root, new, "alpha/T01/server")
+        self.assertEqual(self.state(legacy), "superseded")
+        self.assertEqual(self.state(broken), "blocked")
+
     def test_superseded_operations_are_not_listed(self):
         old = self.start(state="blocked")
         new = self.start(state="running")

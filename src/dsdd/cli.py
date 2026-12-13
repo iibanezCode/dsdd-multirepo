@@ -1,6 +1,7 @@
 """Command-line entry point for the standalone harness."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import argparse
@@ -186,7 +187,8 @@ def _old_key(parser, old: dict) -> str | None:
     if not isinstance(args, list) or not all(isinstance(value, str) for value in args):
         return None
     try:
-        return _supersede_key(parser.parse_args(args))
+        with redirect_stderr(StringIO()):
+            return _supersede_key(parser.parse_args(args))
     except SystemExit:
         return None
 
