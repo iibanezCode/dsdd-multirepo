@@ -1118,7 +1118,7 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
         dependency = state_at(proposal, repository, need, entry["commit"])
         if not dependency or dependency.get("tested") != entry.get("tested"):
             raise Blocked(f"{need}/{repo}: incorporated dependency provenance is unavailable")
-        paths = git.changed(repository.path, dependency["base"], dependency["tested"])
+        paths = git.dependency_changed(repository.path, dependency["base"], dependency["tested"])
         paths = {path for path in paths if not path.startswith("docs/plans/")}
         if not _dependency_changes_approved(repository, dependency["tested"], destination, paths):
             raise Blocked(f"{need}/{repo}: integrated dependency differs from the incorporated version")

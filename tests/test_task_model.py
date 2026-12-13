@@ -205,6 +205,46 @@ class TaskModelTests(unittest.TestCase):
         followup["cases"] = ["CORE-002"]
         self.assertFalse(agreement_usable(current, original, plan, "server", lambda *_: True))
 
+    def test_dependency_files_are_measured_from_where_the_tested_commit_branched(self):
+        from dsdd import git
+        from dsdd.tasks import _dependency_changes_approved
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "repo"
+            path.mkdir()
+            git.run(path, "init", "-b", "main")
+            git.run(path, "config", "user.name", "Fixture")
+            git.run(path, "config", "user.email", "fixture@example.test")
+            (path / "service.py").write_text("one\n")
+            (path / "contracts.lock").write_text("a\n")
+            branch_point = git.commit(path, ["service.py", "contracts.lock"], "where the task branched")
+            git.run(path, "checkout", "-b", "task")
+            (path / "service.py").write_text("two\n")
+            tested = git.commit(path, ["service.py"], "dependency tested")
+            git.run(path, "checkout", "main")
+            (path / "contracts.lock").write_text("b\n")
+            moved = git.commit(path, ["contracts.lock"], "manual change while the task ran")
+            # The recorded base is a later commit of the branch than the one the task was built on.
+            self.assertFalse(git.ancestor(path, moved, tested))
+            self.assertEqual(git.changed(path, moved, tested), {"service.py", "contracts.lock"})
+            self.assertEqual(git.dependency_changed(path, moved, tested), {"service.py"})
+            # An ancestor base keeps the plain diff.
+            self.assertEqual(git.dependency_changed(path, branch_point, tested),
+                             git.changed(path, branch_point, tested))
+            # Unrelated or unknown bases fall back to the plain diff instead of failing.
+            self.assertEqual(git.dependency_changed(path, tested, tested), set())
+            git.run(path, "merge", "-q", "--no-edit", "task")
+            merged = git.resolve(path, "HEAD")
+            repo = SimpleNamespace(name="server", path=path)
+            # Measured from the recorded base the task is charged with the manual lock change (the old bug)...
+            self.assertFalse(_dependency_changes_approved(repo, tested, merged, git.changed(path, moved, tested)))
+            # ...measured from where it branched, only its own files count and the integration passes.
+            paths = git.dependency_changed(path, moved, tested)
+            self.assertTrue(_dependency_changes_approved(repo, tested, merged, paths))
+            # The control still blocks an unapproved edit of a file the dependency did change.
+            (path / "service.py").write_text("rogue\n")
+            rogue = git.commit(path, ["service.py"], "unapproved change")
+            self.assertFalse(_dependency_changes_approved(repo, tested, rogue, paths))
+
     def test_later_approved_task_may_change_a_dependency_file(self):
         from dsdd import git
         from dsdd.tasks import _dependency_changes_approved

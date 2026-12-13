@@ -260,6 +260,18 @@ def changed(path: Path, old: str, new: str) -> set[str]:
     return set(filter(None, report.split("\0")))
 
 
+def dependency_changed(path: Path, base: str, tested: str) -> set[str]:
+    """Files a task changed, measured from where `tested` really branched off `base`.
+
+    The recorded base can be a later commit of the integration branch than the one `tested` was built
+    on (the branch moved while the task ran), so a plain diff would charge the task with files it never
+    touched. When `base` is an ancestor of `tested` this is exactly `changed(base, tested)`.
+    """
+    result = run(path, "merge-base", base, tested, check=False)
+    origin = text(result) if result.returncode == 0 and result.stdout.strip() else base
+    return changed(path, origin, tested)
+
+
 def clean(path: Path) -> bool:
     return not run(path, "status", "--porcelain=v1", "--untracked-files=all", "-z").stdout
 
