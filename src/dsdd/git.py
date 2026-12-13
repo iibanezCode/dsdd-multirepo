@@ -91,12 +91,7 @@ def _listing(path: Path, sha: str, folder: str) -> dict[str, tuple[bytes, bytes,
     key = _key(path, "listing", sha, folder)
     found = _cache.get(key)
     if found is None:
-        found = {}
-        output = run(path, "ls-tree", "-z", sha, "--", *([folder + "/"] if folder else [])).stdout
-        for record in filter(None, output.split(b"\0")):
-            metadata, _, name = record.partition(b"\t")
-            mode, kind, oid = metadata.split()
-            found[name.decode(errors="surrogateescape")] = (mode, kind, oid.decode())
+        found = dict(_record(run(path, "ls-tree", "-z", sha, "--", *([folder + "/"] if folder else [])).stdout))
         _cache[key] = found
     return found
 
@@ -154,15 +149,34 @@ def blobs(path: Path, sha: str, names: list[str]) -> dict[str, bytes | None]:
     return {name: None if oid is None else _cache[_key(path, "blob", oid)] for name, oid in oids.items()}
 
 
+def _record(output: bytes):
+    for record in filter(None, output.split(b"\0")):
+        metadata, _, name = record.partition(b"\t")
+        mode, kind, oid = metadata.split()
+        yield name.decode(errors="surrogateescape"), (mode, kind, oid.decode())
+
+
 def files(path: Path, sha: str, *folders: str) -> list[str]:
     key = _key(path, "files", sha, folders) if _FULL_SHA.fullmatch(sha) else None
     if key in _cache:
         return list(_cache[key])
-    names = [name for name in text(run(
-        path, "ls-tree", "-r", "--name-only", "-z", sha, "--", *folders
-    )).split("\0") if name]
+    entries = list(_record(run(path, "ls-tree", "-r", "-t", "-z", sha, "--", *folders).stdout))
+    names = [name for name, (_, kind, _) in entries if kind != b"tree"]
     if key is not None:
         _cache[key] = tuple(names)
+        if folders:
+            # The recursive walk lists every directory below each folder completely,
+            # so the direct-children listings of those directories come for free.
+            children: dict[str, dict] = {}
+            for name, entry in entries:
+                parent = name.rpartition("/")[0]
+                children.setdefault(parent, {})[name] = entry
+                if entry[1] == b"tree":
+                    children.setdefault(name, {})
+            for folder in folders:
+                for directory, found in children.items():
+                    if (directory == folder or directory.startswith(folder + "/")) and found:
+                        _cache.setdefault(_key(path, "listing", sha, directory), found)
     return names
 
 

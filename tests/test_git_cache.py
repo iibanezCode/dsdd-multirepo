@@ -258,3 +258,23 @@ class GitBatchTests(unittest.TestCase):
                     git.blobs(self.repo, self.sha, ["ghost/x"])
         self.assertTrue(started)
         self.assertTrue(all(process.poll() is not None for process in started))
+
+    def test_recursive_listing_seeds_reads_below_the_folder(self):
+        names = git.files(self.repo, self.sha, "specs")
+        self.assertEqual(sorted(names), ["specs/A.md", "specs/B.md", "specs/link.md", "specs/run.md", "specs/sub/deep.md"])
+        with self.counted() as run:
+            self.assertEqual(git.blob(self.repo, self.sha, "specs/sub/deep.md"), b"deep")
+            self.assertEqual(git.blobs(self.repo, self.sha, ["specs/A.md", "specs/absent.md"]),
+                             {"specs/A.md": b"alpha", "specs/absent.md": None})
+            self.assertEqual(sorted(git.children(self.repo, self.sha, "specs")),
+                             ["specs/A.md", "specs/B.md", "specs/link.md", "specs/run.md"])
+        self.assertFalse(any(call.args[1] == "ls-tree" for call in run.call_args_list))
+        for name in ("specs/link.md", "specs/sub"):
+            with self.assertRaises(Invalid):
+                git.blob(self.repo, self.sha, name)
+
+    def test_files_on_a_single_file_or_missing_folder_does_not_seed_wrong_listings(self):
+        self.assertEqual(git.files(self.repo, self.sha, "top.txt"), ["top.txt"])
+        self.assertEqual(git.files(self.repo, self.sha, "nowhere"), [])
+        self.assertEqual(git.blob(self.repo, self.sha, "specs/A.md"), b"alpha")
+        self.assertIsNone(git.blob(self.repo, self.sha, "nowhere/x"))
