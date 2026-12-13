@@ -120,6 +120,24 @@ def _approved_integrations(repo: Repo, destination: str) -> list[tuple[str, str]
     return result
 
 
+def _request_anchor(repository: Repo, request, allowed: list[str], current: str, findings_file: str) -> str:
+    """Base that identifies the open code request of an implementation.
+
+    Findings are recorded as commits on the task branch while the agent works: they move HEAD but
+    change no code. The request keeps its original base while only that file changed since, so the
+    agent's result still matches it. Any other change since the request needs review as before.
+    """
+    base = request.get("base") if isinstance(request, dict) else None
+    if not isinstance(base, str) or base == current or request.get("paths") != allowed:
+        return current
+    try:
+        if not git.ancestor(repository.path, base, current):
+            return current
+        return base if git.changed(repository.path, base, current) <= {findings_file} else current
+    except Blocked:
+        return current
+
+
 def _dependency_changes_approved(repo: Repo, tested: str, destination: str, paths: set[str]) -> bool:
     """Check that files a dependency tested differ only through approved integrations."""
     approved = _approved_integrations(repo, destination)
@@ -918,9 +936,11 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         point.contract: proposal.contracts[point.contract] for point in proposal.points.values()
         if point.case in definition.get("cases", []) and point.contract and repo in point.participants
     }
+    anchor = _request_anchor(repository, operation["steps"].get("code-request"), allowed, current,
+                             f"{proposals.task_prefix(ref, task)}/findings.yaml")
     input_keys = {"proposal": ref, "repo": repo, "task": task, "revision": proposal.revision,
                   "plan": data, "phases": ready_phases, "paths": allowed,
-                  "worktree_base": current, "contracts": scoped_contracts}
+                  "worktree_base": anchor, "contracts": scoped_contracts}
     ready = operation["steps"].get("code")
     if not remaining:
         candidate = data.get("tested", current) if new_verification else current
@@ -928,7 +948,7 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         candidate = current
     else:
         previous_sync = operation["steps"].get("contracts", {})
-        owned = set(previous_sync.get("paths", [])) if previous_sync.get("base") == current else set()
+        owned = set(previous_sync.get("paths", [])) if previous_sync.get("base") == anchor else set()
         for name in owned:
             path = inside(cwd, name)
             expected = previous_sync.get("hashes", {}).get(name)
@@ -936,20 +956,20 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
                 raise Blocked(f"Synchronized contract has local changes; preserve them before continuing: {path}")
         dirty = scope.changed(cwd) - owned
         previous_request = operation["steps"].get("code-request")
-        if dirty and previous_request != {"base": current, "paths": allowed}:
+        if dirty and previous_request != {"base": anchor, "paths": allowed}:
             raise Blocked(f"Review local changes in the task checkout before starting: {cwd}")
         unauthorized = set(dirty) - {name for name in dirty if scope.includes(name, allowed)}
         if unauthorized:
             raise Blocked(f"Task checkout has changes outside the requested scope: {', '.join(sorted(unauthorized))}")
         contract_paths = contracts.synchronize(product, cwd, scoped_contracts)
-        operation["steps"]["contracts"] = {"base": current, "paths": contract_paths,
+        operation["steps"]["contracts"] = {"base": anchor, "paths": contract_paths,
                                              "hashes": {name: digest(inside(cwd, name).read_bytes())
                                                         for name in contract_paths}}
         store.save_operation(operation)
         with_contracts = sorted(set(allowed) | set(contract_paths))
         input_keys["paths"] = with_contracts
         role = "implement"
-        operation["steps"]["code-request"] = {"base": current, "paths": allowed}
+        operation["steps"]["code-request"] = {"base": anchor, "paths": allowed}
         applicable_inputs = {key: value for key, value in input_keys.items() if key != "revision"}
         # The task agreement captures the applicable scope; unrelated proposal
         # revisions do not invalidate an otherwise identical request.

@@ -566,6 +566,57 @@ class SelectiveWorkflowTests(TestCase):
         self.assertIn("selected test missing in JUnit: tests.test_a::test_ok", blocked["error"])
 
 
+    # A finding recorded while the implement agent works moves HEAD but must not void its request.
+    def test_findings_recorded_while_the_agent_works_keep_the_open_code_request(self):
+        fixture = self.fixture
+        self.propose()
+        fixture.cli("plan", "sel", "T01", "server", "--file", self.plans["T01"], "--close")
+        original = fixture.handler
+        recorded = []
+
+        def agent(role, inputs, cwd):
+            result = original(role, inputs, cwd)
+            if role == "implement" and inputs.get("action") != "assess_plan" and not recorded:
+                # The agent edits the checkout directly and a finding is recorded in the meantime.
+                for item in result["files"]:
+                    target = cwd / item["path"]
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(item["content"])
+                head = git.resolve(cwd, "HEAD")
+                recorded.append(fixture.cli("finding", "sel", "T01", "server", "--summary", "Seen while implementing",
+                                            "--evidence", "service.py")["finding"])
+                self.assertNotEqual(git.resolve(cwd, "HEAD"), head)
+            return result
+        fixture.handler = agent
+        done = fixture.cli("implement", "sel", "T01", "server")
+        self.assertEqual(done["state"], "implemented")
+        self.assertEqual(len(recorded), 1)
+
+    def test_other_commits_since_the_request_still_count_as_unreviewed_changes(self):
+        fixture = self.fixture
+        self.propose()
+        fixture.cli("plan", "sel", "T01", "server", "--file", self.plans["T01"], "--close")
+        original = fixture.handler
+        moved = []
+
+        def agent(role, inputs, cwd):
+            result = original(role, inputs, cwd)
+            if role == "implement" and inputs.get("action") != "assess_plan" and not moved:
+                for item in result["files"]:
+                    target = cwd / item["path"]
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(item["content"])
+                (cwd / "tests").mkdir(exist_ok=True)
+                (cwd / "tests" / "test_guard1.py").write_text("")
+                (cwd / "unrelated.txt").write_text("manual\n")
+                git.commit(cwd, ["unrelated.txt"], "manual commit while the agent worked")
+                moved.append(True)
+            return result
+        fixture.handler = agent
+        blocked = fixture.cli("implement", "sel", "T01", "server", exit=3)
+        self.assertIn("Review local changes in the task checkout", blocked["error"])
+
+
 class GlobMatchTests(TestCase):
     """The guard matcher must behave like `sh` on every supported Python (no `glob.translate`)."""
 
