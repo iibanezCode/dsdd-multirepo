@@ -479,10 +479,19 @@ Task status, operation status and suite-attempt status are distinct: a task may
 be pending, planning, draft, planned, implementing, implemented, integrated or
 cancelled; an operation may be running, waiting for a role, blocked,
 interrupted, complete or superseded; an attempt may be running, finished or
-interrupted. Starting a new `plan`, `implement`, `finding` or `integrate`
-operation for the same task retires older unfinished attempts for that task:
-they remain stored as `superseded` with `superseded_by` and `superseded_at`,
-are no longer listed, and cannot be resumed.
+interrupted. An operation record stores `supersede_key` (additive; older records
+lack it): `PROPOSAL/TASK/REPO` for `plan`, `implement`, `finding` and
+`integrate`, and `deliver/RELEASE`, `propose/REF`, `review/REF` or `specs/MODULE`
+for the others. Starting a new operation with the same key retires older
+unfinished attempts (`blocked`, `waiting-role`, `interrupted`, or `running` with
+a dead process, but not a `waiting-role` whose skill request is recent): they
+remain stored as `superseded` with `superseded_by` and `superseded_at`, are no
+longer listed, and cannot be resumed. `task` keeps linking operations to task
+rows and is unchanged. A `running` operation holds the lock `operation/ID` while
+its process lives; a free existing lock file marks it orphaned and readers
+report it as `interrupted` without writing. `workflow.py ops --cancel` sets
+`superseded_by: "manual"`; `ops --prune --yes` moves records unchanged to
+`operations-archive/DATE-STATE/` and `ops --restore` returns them.
 
 A closed plan starts `planned`; the task becomes `implementing` when
 implementation begins, before the agent writes code, and remains so until all

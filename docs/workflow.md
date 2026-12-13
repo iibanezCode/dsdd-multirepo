@@ -14,10 +14,41 @@ A role request includes an operation ID and a path to the scoped input.
 The current agent satisfies it via the [skill exchange](../reference/roles.md).
 Submit its result using `workflow.py resume OPERATION --result RESULT_JSON`.
 To repeat an implementation or delivery suite attempt, use `--retry` on the
-command or its continuation. Starting a new `plan`, `implement`, `finding` or
-`integrate` operation for the same task marks older unfinished attempts for
-that task as `superseded`: they stay in local state but are no longer listed or
-resumable.
+command or its continuation. After a `waiting-role` result do not run the
+command again: submit the role's answer with `resume --result`.
+
+Starting a new operation for the same work marks older unfinished attempts as
+`superseded`: they stay in local state but are no longer listed or resumable,
+and `resume` on one names its replacement. "The same work" is the operation's
+`supersede_key`: `PROPOSAL/TASK/REPO` for `plan`, `implement`, `finding` and
+`integrate` (any of them retires the others), `deliver/RELEASE`,
+`propose/REF`, `review/REF` and `specs/MODULE`. The command is part of the key,
+so a `review` never retires a `propose` of the same ref and deliveries of
+different releases do not touch each other. Records saved before the key existed
+fall back to their stored `task` and then to their arguments. Retired states are
+`blocked`, `waiting-role`, `interrupted` and a `running` operation whose process
+is gone; a `waiting-role` operation whose skill request is under 30 minutes old
+is kept because a subagent may still be answering it.
+
+An operation holds the lock file `operation/ID` for as long as its process
+lives, so a `running` record whose lock file exists but is free is an orphan (the
+process was killed or crashed). `status` and `snapshot` show it as
+`interrupted` without rewriting it; a `running` record with no lock file is
+treated as alive until it is an hour old. SIGTERM and SIGHUP interrupt the
+operation cleanly (suite process group stopped, attempt `interrupted`, worktree
+removed, operation `interrupted`); an unexpected exception leaves it `blocked`
+with `error` and `traceback`.
+
+`workflow.py ops` manages saved operations of the product: without options it
+lists the unfinished ones (orphans as `interrupted`). `ops --cancel ID` retires
+one as `superseded` with `superseded_by: manual`. `ops --prune` previews, and
+with `--yes` performs, moving `blocked`, `waiting-role`, `interrupted` and
+confirmed-orphan `running` records to `operations-archive/DATE-STATE/ID.json`
+under the state directory; it never touches `complete` records, never deletes,
+and skips operations with an outstanding skill request unless `--force` is
+given. `ops --restore ID` moves an archived record back. Listing and the dry
+run only read; `--cancel` and `--yes` take the product's registry lock and each
+operation's lock.
 
 ## Product and suites
 

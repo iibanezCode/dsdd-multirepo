@@ -43,3 +43,7 @@ commit, reviewed Markdown and local suite attempts. Compare the changes to each
 phase and its intended tests. Return a `review` with examined sources, evidence
 and a conclusion; report missing work as findings. Do not edit files in this
 assessment.
+
+After a `waiting-role` result do not run the command again: submit the role's
+answer with `workflow.py resume OPERATION --result RESULT`. Starting the same
+command again creates a new request and discards the late answer.

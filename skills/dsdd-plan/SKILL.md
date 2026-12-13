@@ -26,3 +26,7 @@ Supply both sibling files, for example `plan.yaml` and `plan.md`. Use the
 phases. If a proposal review affects this task, replan from the restarted base
 before implementing; do not reuse the old plan. Route changes to the frozen
 product scope through proposal review.
+
+After a `waiting-role` result do not run the command again: submit the role's
+answer with `workflow.py resume OPERATION --result RESULT`. Starting the same
+command again creates a new request and discards the late answer.
