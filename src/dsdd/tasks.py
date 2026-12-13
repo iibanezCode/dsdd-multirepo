@@ -55,7 +55,8 @@ def task_status(product: Product, proposal: proposals.Proposal, task: str, repo:
     return (state["state"] if state else "planning" if head else "pending"), head
 
 
-def blockers(product: Product, proposal: proposals.Proposal, definition: dict, repo: Repo) -> list[str]:
+def blockers(product: Product, proposal: proposals.Proposal, definition: dict, repo: Repo,
+             findings: dict[str, dict] | None = None) -> list[str]:
     resolved = {decision.get("finding") for decision in proposal.data.get("decisions", [])
                 if decision.get("decision") not in {"deferred", "postponed"}}
     out = [
@@ -63,7 +64,7 @@ def blockers(product: Product, proposal: proposals.Proposal, definition: dict, r
         for need in definition.get("depends_on", [])
         if task_status(product, proposal, need, repo)[0] not in {"implemented", "integrated"}
     ]
-    for finding in proposals.findings(product, proposal).values():
+    for finding in (findings if findings is not None else proposals.findings(product, proposal)).values():
         if finding["id"] in resolved or not finding.get("blocks"):
             continue
         if [definition["id"], repo.name] in finding.get("affected", []) and not finding.get("phase"):
