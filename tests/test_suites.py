@@ -163,6 +163,8 @@ Path("second.xml").write_text(
         with mock.patch.dict(os.environ, {"DSDD_SUITE_TIMEOUT": "1.5"}):
             again = execute(self.store, self.product, "release", suite, self.candidates, {}, retry=True)
         self.assertNotEqual(again["id"], record["id"])
+        self.assertEqual(again["retry_of"], record["id"])
+        self.assertNotIn("warnings", again)
 
     def test_timeout_does_not_change_definition_or_signature(self):
         before = signature(self.suite, self.candidates, {})
@@ -184,3 +186,22 @@ Path("second.xml").write_text(
             record = execute(self.store, self.product, "release", self.suite, self.candidates, {})
         self.assertTrue(record["complete"])
         self.assertNotIn("timed_out", record)
+        self.assertNotIn("retry_of", record)
+
+    def test_retry_over_a_complete_attempt_warns_without_blocking(self):
+        self.flag.write_text("complete")
+        first = execute(self.store, self.product, "release", self.suite, self.candidates, {})
+        second = execute(self.store, self.product, "release", self.suite, self.candidates, {}, retry=True)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(second["retry_of"], first["id"])
+        self.assertIn("already complete", second["warnings"][0])
+        log = (self.store.path / second["artifact_dir"] / "suite.log").read_text()
+        self.assertIn("warning: Retry of attempt " + first["id"], log)
+        self.assertTrue(second["complete"])
+
+    def test_retry_over_an_incomplete_attempt_links_without_warning(self):
+        first = execute(self.store, self.product, "release", self.suite, self.candidates, {})
+        self.assertFalse(first["complete"])
+        second = execute(self.store, self.product, "release", self.suite, self.candidates, {}, retry=True)
+        self.assertEqual(second["retry_of"], first["id"])
+        self.assertNotIn("warnings", second)

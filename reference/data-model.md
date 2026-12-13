@@ -65,6 +65,11 @@ did not stop: the suite did not terminate, which is a result like any failing
 exit, and it is retried with `--retry`. Exclusive resources and the isolated
 checkout are released as for any other end of the attempt.
 
+A repetition of the same signature only happens with an explicit retry. The new
+attempt records `retry_of`, the id of the previous attempt. If that attempt was
+already complete, the new one also carries `warnings` (and a `[dsdd] warning`
+line at the start of its log); this never blocks the retry.
+
 Suite resource locks are shared across state directories for the same OS user
 and host, under `/tmp/dsdd-suite-resources-<uid>`. Cooperative runners acquire
 resources in sorted order and pass the lock descriptors to the suite process.

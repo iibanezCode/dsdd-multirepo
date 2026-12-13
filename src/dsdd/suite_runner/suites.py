@@ -233,6 +233,7 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
             store.write(f"{base}/index.json", attempts)
         if attempts and not retry:
             return attempts[-1]
+        previous = attempts[-1] if attempts else None
         attempt_id = uuid.uuid4().hex[:16]
         artifact_dir = f"{base}/{attempt_id}"
         folder = inside(store.path, artifact_dir)
@@ -240,6 +241,13 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         record = {"id": attempt_id, "started": now(), "state": "running", "complete": False,
                   "artifact_dir": artifact_dir, "inputs": inputs, "reports": {}, "tests": [],
                   "specs_sha": specs_sha}
+        warning = None
+        if previous:
+            record["retry_of"] = previous["id"]
+            if previous["complete"]:
+                warning = (f"Retry of attempt {previous['id']} that was already complete; "
+                           "the same signature is being run again")
+                record["warnings"] = [warning]
         attempts.append(record)
         store.write(f"{base}/index.json", attempts)
         try:
@@ -258,6 +266,9 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                     if path.is_file():
                         path.unlink()
                 log = stack.enter_context((folder / "suite.log").open("wb"))
+                if warning:
+                    log.write(f"[dsdd] warning: {warning}\n".encode())
+                    log.flush()
                 record["exit_code"], timed_out = _run(suite.command, cwd, env, log, resource_fds, timeout)
                 record["complete"] = record["exit_code"] in suite.complete and not timed_out
                 if timed_out:
