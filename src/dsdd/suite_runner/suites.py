@@ -2,10 +2,12 @@
 
 from contextlib import ExitStack
 from dataclasses import dataclass, asdict
+from glob import glob
 from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -30,6 +32,47 @@ class Suite:
     resources: tuple[str, ...]
     environment: tuple[str, ...]
     regression: bool
+    # Plain class attribute, not a dataclass field: `asdict(suite)` (and therefore every
+    # signature and manifest) stays byte-identical for suites that declare no `select`.
+    select = None
+
+
+@dataclass(frozen=True)
+class Select:
+    mapper: str
+    guard: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class SelectiveSuite(Suite):
+    """A suite that opted into running only the test files linked to a task."""
+    select: Select = None
+
+
+SELECTED_ENV = "DSDD_SELECTED_FILES"
+MAPPERS = {
+    "pytest-module": re.compile(r"tests\.(test_\w+)"),
+    "path": re.compile(r"[\w./-]+\.test\.tsx?"),
+}
+
+
+def _select(raw, label, command):
+    if not isinstance(raw, dict):
+        raise Invalid(f"{label} select: expected a mapping")
+    unknown = set(raw) - {"mapper", "guard"}
+    if unknown:
+        raise Invalid(f"{label} select: unsupported fields: {', '.join(sorted(map(str, unknown)))}")
+    mapper = raw.get("mapper")
+    if mapper not in MAPPERS:
+        raise Invalid(f"{label} select: mapper must be one of {', '.join(sorted(MAPPERS))}")
+    guard = _strings(raw.get("guard", []), f"{label} select guard")
+    for pattern in guard:
+        if (pattern.startswith(("/", "-")) or ".." in pattern.split("/") or "\\" in pattern
+                or re.search(r"\s", pattern)):
+            raise Invalid(f"{label} select guard: expected a repository-relative glob without spaces, got {pattern!r}")
+    if not any(SELECTED_ENV in part for part in command):
+        raise Invalid(f"{label} select: the command must reference ${SELECTED_ENV}")
+    return Select(mapper, guard)
 
 
 def _strings(raw, label):
@@ -55,7 +98,8 @@ def from_mapping(mapping, repo: str) -> dict[str, Suite]:
         label = f"{repo}/{name}"
         if not isinstance(value, dict):
             raise Invalid(f"{label}: expected a mapping")
-        unknown = set(value) - {"command", "complete", "junit", "requires", "exclusive", "environment", "regression"}
+        unknown = set(value) - {"command", "complete", "junit", "requires", "exclusive", "environment",
+                                "regression", "select"}
         if unknown:
             raise Invalid(f"{label}: unsupported suite fields: {', '.join(sorted(map(str, unknown)))}")
         codes = sequence(value.get("complete", [0]), f"{label} complete codes")
@@ -64,12 +108,17 @@ def from_mapping(mapping, repo: str) -> dict[str, Suite]:
             raise Invalid(f"{label} regression: expected a boolean")
         if not reports or not codes or any(type(code) is not int or code not in range(256) for code in codes):
             raise Invalid(f"{label}: declare JUnit files and complete exit codes")
-        out[name] = Suite(repo, name, _command(value.get("command"), label), tuple(codes),
-                          tuple(relative_path(p, label) for p in reports),
-                          _strings(value.get("requires", []), f"{label} requirements"),
-                          _strings(value.get("exclusive", []), f"{label} resources"),
-                          _strings(value.get("environment", []), f"{label} environment"),
-                          value.get("regression", True) is True)
+        command = _command(value.get("command"), label)
+        fields = (repo, name, command, tuple(codes),
+                  tuple(relative_path(p, label) for p in reports),
+                  _strings(value.get("requires", []), f"{label} requirements"),
+                  _strings(value.get("exclusive", []), f"{label} resources"),
+                  _strings(value.get("environment", []), f"{label} environment"),
+                  value.get("regression", True) is True)
+        if "select" in value:
+            out[name] = SelectiveSuite(*fields, _select(value["select"], label, command))
+        else:
+            out[name] = Suite(*fields)
     return out
 
 
@@ -88,7 +137,59 @@ def configured(product: Product, specs_sha: str) -> dict[tuple[str, str], Suite]
     return out
 
 
-def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict) -> tuple[str, dict]:
+def map_links(select: Select, links) -> tuple[list[str] | None, str | None]:
+    """Test files for the given links, as a pure function of the links.
+
+    Returns `(files, None)` with sorted unique paths, or `(None, reason)` when any
+    link cannot be mapped: the caller must then run the full suite, never a subset.
+    """
+    pattern = MAPPERS[select.mapper]
+    files = set()
+    for link in links:
+        classname = link.classname
+        if not pattern.fullmatch(classname):
+            return None, f"link {classname!r} does not match mapper {select.mapper}"
+        if select.mapper == "pytest-module":
+            files.add(classname.replace(".", "/") + ".py")
+        else:
+            parts = classname.split("/")
+            if classname.startswith(("/", "-")) or ".." in parts or "" in parts or "." in parts or ".git" in parts:
+                return None, f"link {classname!r} is not a repository-relative path"
+            files.add(classname)
+    if not files:
+        return None, "no linked tests"
+    return sorted(files), None
+
+
+def plan_selection(suite: Suite, links, *, last_task: bool, full_suite: bool, exists=None) -> dict | None:
+    """Decide how a suite runs for one task: `None` (no `select`), full, or linked."""
+    if suite.select is None:
+        return None
+    if full_suite:
+        return {"mode": "full", "reason": "--full-suite requested"}
+    if last_task:
+        return {"mode": "full", "reason": "last task of the repository in the proposal"}
+    files, reason = map_links(suite.select, links)
+    if files is None:
+        return {"mode": "full", "reason": reason}
+    missing = [name for name in files if exists is not None and not exists(name)]
+    if missing:
+        return {"mode": "full", "reason": f"mapped test files missing from the candidate: {', '.join(missing)}"}
+    return {"mode": "linked", "files": files, "guard": list(suite.select.guard),
+            "linked": len(set(links)), "reason": None}
+
+
+def expand_guard(cwd: Path, patterns) -> list[str]:
+    """Existing paths matching the guard globs, sorted. A glob with no match is ignored
+    (left to the shell it would reach the runner as a literal missing file)."""
+    found = set()
+    for pattern in patterns:
+        found.update(glob(pattern, root_dir=cwd))
+    return sorted(found)
+
+
+def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict,
+              selection: dict | None = None) -> tuple[str, dict]:
     if suite.repo not in candidates:
         raise Blocked(f"{suite.repo}/{suite.name}: missing candidate for {suite.repo}")
     inputs = {
@@ -97,6 +198,10 @@ def signature(suite: Suite, candidates: dict[str, str], contract_revisions: dict
         "contracts": contract_revisions,
         "environment": {key: digest(os.environ.get(key)) for key in suite.environment},
     }
+    # Only a selective run enters the signature; full runs keep the historical one.
+    if selection and selection.get("mode") == "linked":
+        inputs["selection"] = {"mode": "linked", "files": sorted(set(selection["files"])),
+                               "guard": list(selection.get("guard", []))}
     return digest(inputs), inputs
 
 
@@ -209,8 +314,9 @@ def _diagnose_duplicates(record: dict) -> None:
 
 
 def execute(store: Store, product: Product, namespace: str, suite: Suite,
-            candidates: dict[str, str], contracts: dict, *, retry=False, specs_sha=None) -> dict:
-    key, inputs = signature(suite, candidates, contracts)
+            candidates: dict[str, str], contracts: dict, *, retry=False, specs_sha=None,
+            selection: dict | None = None) -> dict:
+    key, inputs = signature(suite, candidates, contracts, selection)
     timeout = suite_timeout()
     base = f"attempts/{namespace}/{key}"
     lease = f"{product.key}/{namespace}/{suite.repo}/{suite.name}"
@@ -241,6 +347,9 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
         record = {"id": attempt_id, "started": now(), "state": "running", "complete": False,
                   "artifact_dir": artifact_dir, "inputs": inputs, "reports": {}, "tests": [],
                   "specs_sha": specs_sha}
+        if selection:
+            record["selection"] = {name: selection[name] for name in ("mode", "reason", "linked", "files", "guard")
+                                   if selection.get(name) is not None}
         warning = None
         if previous:
             record["retry_of"] = previous["id"]
@@ -258,6 +367,14 @@ def execute(store: Store, product: Product, namespace: str, suite: Suite,
                 cwd = stack.enter_context(git.isolated(repo.path, candidates[repo.name], store.path / "worktrees"))
                 env = {**os.environ, "DSDD_CHECKOUTS": json.dumps({repo.name: str(cwd)}),
                        "DSDD_CANDIDATES": json.dumps(inputs["candidates"]), "DSDD_ATTEMPT_ID": attempt_id}
+                # Always set or removed: an exported value must never leak into a full run.
+                env.pop(SELECTED_ENV, None)
+                if inputs.get("selection"):
+                    guarded = expand_guard(cwd, inputs["selection"]["guard"])
+                    chosen = list(dict.fromkeys([*inputs["selection"]["files"], *guarded]))
+                    env[SELECTED_ENV] = " ".join(chosen)
+                    record["selection"]["guard_files"] = guarded
+                    record["selection"]["executed"] = len(chosen)
                 unavailable = [command for command in suite.requires if shutil.which(command) is None]
                 if unavailable:
                     raise Blocked(f"Missing requirements: {', '.join(unavailable)}")

@@ -8,7 +8,7 @@ import uuid
 
 from . import agents, contracts, git, plan_document, proposals, scope
 from .errors import Blocked, Invalid
-from .points import Link, Point, evaluate, point_signature
+from .points import JUnit_name, Link, Point, evaluate, point_signature
 from .publish import read_mapping
 from .storage import Store, digest, identifier, inside, relative_path, sequence, string, yaml_bytes, yaml_data
 from .suite_runner import suites
@@ -183,6 +183,44 @@ def agreement_usable(proposal, definition, plan, repo, replacement_ready=None):
     return cases <= covered
 
 
+def _suite_links(points, repo: str, suite_name: str) -> list[Link]:
+    return list(dict.fromkeys(link for point in points for link in point.links
+                              if link.repo == repo and link.suite == suite_name))
+
+
+def _check_recorded_selection(label: str, attempt: str, suite, recorded: dict, links: list[Link]) -> None:
+    """A recorded selective attempt must agree with the deterministic part of the selection."""
+    if suite.select is None or not isinstance(recorded, dict) or recorded.get("mode") != "linked":
+        raise Blocked(f"{label}: local attempt {attempt} records a selection its suite does not allow")
+    files, reason = suites.map_links(suite.select, links)
+    listed = recorded.get("files")
+    if (files is None or not isinstance(listed, list) or not set(files) <= set(listed)
+            or recorded.get("guard") != list(suite.select.guard)):
+        raise Blocked(f"{label}: local attempt {attempt} has an incoherent selection"
+                      + (f" ({reason})" if reason else ""))
+
+
+def _last_repo_task(product: Product, proposal: proposals.Proposal, repository: Repo, task: str) -> bool:
+    """True when no other non-cancelled task of the repository is still unimplemented."""
+    for (other, name), definition in proposal.tasks.items():
+        if name != repository.name or other == task or definition.get("state") == "cancelled":
+            continue
+        if task_status(product, proposal, other, repository)[0] not in {"implemented", "integrated"}:
+            return False
+    return True
+
+
+def _check_selected_tests(selection: dict | None, attempt: dict, links: list[Link]) -> None:
+    """Name the linked tests a selective run failed to report, instead of a generic pending."""
+    if not selection or selection.get("mode") != "linked" or not attempt.get("complete"):
+        return
+    reported = {(test["classname"], JUnit_name(test["name"])) for test in attempt.get("tests", [])}
+    missing = [f"{link.classname}::{link.name}" for link in links
+               if (link.classname, JUnit_name(link.name)) not in reported]
+    if missing:
+        raise Blocked(f"Local verification is incomplete: selected test missing in JUnit: {', '.join(missing)}")
+
+
 def verify_local_evidence(product, store, proposal, repository, task, plan):
     """Revalidate the implementation evidence against its original inputs."""
     label = f"{proposal.id}/{task}/{repository.name}"
@@ -231,7 +269,13 @@ def verify_local_evidence(product, store, proposal, repository, task, plan):
                           and repository.name in point.participants}
             scope_inputs = {"contracts": applicable,
                             "points": {point.key: point_signature(point, candidates, applicable) for point in assigned}}
-            signature, expected = suites.signature(suite, candidates, scope_inputs)
+            recorded = inputs.get("selection")
+            if recorded is not None:
+                _check_recorded_selection(label, saved["attempt"], suite, recorded,
+                                          _suite_links(assigned, repository.name, suite_name))
+            # The full/linked decision depends on the state of the repository at that time
+            # ("last task of the repo"), so it is taken from the recorded attempt, never recomputed.
+            signature, expected = suites.signature(suite, candidates, scope_inputs, recorded)
             if digest(expected) != digest(inputs):
                 raise Blocked(f"{label}: local attempt {saved['attempt']} has stale inputs")
             attempt = next((item for item in suites.history(store, namespace, signature)
@@ -764,7 +808,8 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
 
 
 def implement(product: Product, store: Store, operation: dict, ref: str, task: str, repo: str,
-              *, retry: bool, selected_phase: str | None = None, new_verification: bool = False):
+              *, retry: bool, selected_phase: str | None = None, new_verification: bool = False,
+              full_suite: bool = False):
     specs_sha = operation.setdefault("configuration_specs_sha", product.docs.head())
     store.save_operation(operation)
     current_actor = workspace.at_commit(product, product.docs.head()).actor
@@ -914,6 +959,8 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
             if (repo, link.suite) not in configured:
                 raise Blocked(f"Missing suite {repo}/{link.suite} for {point.key}")
     evidence = {}
+    selections = {}
+    last_task = None
     for point in requested:
         for link in (test for test in point.links if test.repo == repo):
             key = (repo, link.suite)
@@ -928,9 +975,16 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
             scope_contracts = {"contracts": applicable_contracts,
                                "points": {p.key: point_signature(p, candidates, applicable_contracts) for p in assigned}}
             if key not in evidence:
+                if configured[key].select is not None and last_task is None:
+                    last_task = _last_repo_task(product, proposal, repository, task)
+                selection = suites.plan_selection(
+                    configured[key], _suite_links(assigned, repo, link.suite), last_task=bool(last_task),
+                    full_suite=full_suite, exists=lambda name: git.blob(repository.path, candidate, name) is not None)
+                selections[key] = selection
                 evidence[key] = suites.execute(store, product, f"{product.key}-{ref}-{task}-{repo}",
                                                configured[key], candidates, scope_contracts, retry=retry,
-                                               specs_sha=specs_sha)
+                                               specs_sha=specs_sha, selection=selection)
+                _check_selected_tests(selection, evidence[key], _suite_links(assigned, repo, link.suite))
     unresolved = [p.key for p in requested if evaluate(p, evidence, {}, local_repo=repo) != "passed"]
     if unresolved:
         raise Blocked(f"Local verification is incomplete: {', '.join(unresolved)}")

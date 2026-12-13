@@ -61,6 +61,7 @@ def _parser():
         if name == "implement":
             command.add_argument("--retry", action="store_true")
             command.add_argument("--new-verification", action="store_true")
+            command.add_argument("--full-suite", action="store_true")
             command.add_argument("--phase")
         if name == "integrate":
             command.add_argument("--approve")
@@ -342,7 +343,7 @@ def _dispatch(args, product, cwd, store, operation):
             if command == "implement":
                 return tasks.implement(product, store, operation, args.proposal, args.task, args.repo,
                                        retry=args.retry, selected_phase=args.phase,
-                                       new_verification=args.new_verification)
+                                       new_verification=args.new_verification, full_suite=args.full_suite)
             return tasks.finding(product, store, args.proposal, args.task, args.repo, summary=args.summary,
                                  evidence=args.evidence, blocking=args.blocking, affected=list(_pairs(args.affected).items()),
                                  phase=args.phase)
