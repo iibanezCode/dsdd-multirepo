@@ -9,6 +9,7 @@ import shlex
 from . import git, proposals, tasks, queries, snapshot_shapes as shapes, snapshot_state
 from .errors import DSDDError, Invalid
 from .publish import read_mapping
+from .storage import orphaned
 
 
 def _finding_inputs(product, proposal):
@@ -141,7 +142,7 @@ def _operations(product,store,result,rows,report):
             except SystemExit: pass
             if key in rows: task={'key':key,'accredited':True}
             pending=data.get('pending');reason=data.get('blocker') or ((pending or {}).get('question'))
-            state=data['state'];kind='question' if pending else 'role' if state=='waiting-role' else 'blocked' if state=='blocked' else 'interrupted' if state=='interrupted' else 'running'
+            state=data['state'];orphan=orphaned(store.path,data,at=now);kind='question' if pending else 'role' if state=='waiting-role' else 'blocked' if state=='blocked' else 'interrupted' if state=='interrupted' or orphan else 'running'
             result['operations'].append({'id':data['id'],'subcommand':data['command'],'line':line,'state':state,'kind':kind,'updated_at':data['updated'],'age_s':int((now-updated).total_seconds()),'task':task,'reason':reason,'short':reason.splitlines()[0][:140] if reason else None,'pending':pending})
         except (json.JSONDecodeError,DSDDError,OSError,UnicodeError) as exc:
             complete=False;report('operation-unreadable','operations','operation/'+path.name,Invalid(f'{path.name}: may belong to another product: {exc}') if not isinstance(exc,OSError) else exc)
