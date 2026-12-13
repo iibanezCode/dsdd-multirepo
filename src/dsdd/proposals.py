@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 import re
 
-from . import agents, git, specs
+from . import agents, git, releases, specs
 from .catalog import Catalog, Effect, PREFIX, effects, parse, value_of
 from .errors import Blocked, Invalid
 from .points import Point, check_case_points, from_mapping
@@ -80,14 +80,7 @@ def all_frozen(product: Product, head: str | None = None) -> list[Proposal]:
 
 
 def delivered(product: Product, head: str) -> set[str]:
-    names = git.files(product.root, head, "release")
-    selected = set()
-    for name in names:
-        if re.fullmatch(r"release/[^/]+/release\.yaml", name):
-            record = read_mapping(product.root, head, name, {})
-            if record.get("state") == "delivered":
-                selected.update(record.get("proposals", {}))
-    return selected
+    return releases.delivered(releases.release_records(product, head, read=read_mapping))
 
 
 def _validate_tasks(product: Product, data: dict, changes: dict):

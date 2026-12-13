@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 
-from . import git, proposals, tasks, version, snapshot_shapes as shapes
+from . import git, proposals, releases, tasks, version, snapshot_shapes as shapes
 from .errors import Blocked, DSDDError, Invalid
 from .publish import read_mapping
 from .snapshot_consistency import UnpinnedRead
@@ -84,22 +84,12 @@ def _read_once(product, store, harness):
         return result
     head = product.docs.head()
     try:
-        release_paths = git.files(product.root, head, 'release')
+        records = releases.release_records(product, head, read=read_mapping, strict=True)
     except (DSDDError, OSError, UnicodeError) as exc:
-        report('release-unreadable', 'proposals', 'release/unknown', exc)
+        path = getattr(exc, 'release_path', None)
+        report('release-unreadable', 'proposals', 'release/' + path.split('/')[1] if path else 'release/unknown', exc)
         return unavailable()
-    for path in release_paths:
-        if re.fullmatch(r'release/[^/]+/release\.yaml', path):
-            try:
-                record = read_mapping(product.root, head, path, {})
-                shapes.release(record)
-                if record.get('state') == 'delivered':
-                    result.setdefault('_delivered', set()).update(record.get('proposals', {}))
-            except (DSDDError, OSError, UnicodeError) as exc:
-                report('release-unreadable', 'proposals', 'release/' + path.split('/')[1], exc)
-                result.pop('_delivered', None)
-                return unavailable()
-    delivered = result.pop('_delivered', set())
+    delivered = releases.delivered(records)
     try:
         names = [path.split('/')[1] for path in git.files(product.root, head, 'propose')
                  if re.fullmatch(r'propose/[a-z0-9][a-z0-9-]*/propose\.yaml', path)]
