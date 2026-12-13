@@ -53,6 +53,18 @@ A suite runs in an isolated checkout of its repository; its command receives
 that checkout and commit in `DSDD_CHECKOUTS` and `DSDD_CANDIDATES`, and a unique
 `DSDD_ATTEMPT_ID`. A completed attempt requires all declared JUnit files to parse.
 
+An attempt has a wall-clock limit: `DSDD_SUITE_TIMEOUT` seconds in the runner's
+environment (default 1800; `0` disables it; an invalid value is rejected). It is
+a host execution policy, not a suite field: it is not part of the definition or
+of the attempt signature, so changing it does not invalidate evidence. When it
+expires the whole process group receives SIGTERM, then SIGKILL, and the attempt
+is stored as `finished` and incomplete (`complete: false`, `timed_out: true`,
+`timeout_s`, the exit code of the killed process and a `diagnostic`; the log ends
+with a `[dsdd]` line). It is `finished`, not `interrupted`, because the runner
+did not stop: the suite did not terminate, which is a result like any failing
+exit, and it is retried with `--retry`. Exclusive resources and the isolated
+checkout are released as for any other end of the attempt.
+
 Suite resource locks are shared across state directories for the same OS user
 and host, under `/tmp/dsdd-suite-resources-<uid>`. Cooperative runners acquire
 resources in sorted order and pass the lock descriptors to the suite process.

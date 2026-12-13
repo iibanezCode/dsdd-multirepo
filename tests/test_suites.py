@@ -1,14 +1,17 @@
 from pathlib import Path
 from dataclasses import replace
 from tempfile import TemporaryDirectory
+import os
 import sys
+import time
 import unittest
+from unittest import mock
 
 from dsdd import git
 from dsdd.deliver import _records
 from dsdd.errors import Invalid
 from dsdd.storage import Store
-from dsdd.suite_runner.suites import Suite, execute, from_mapping, history, signature
+from dsdd.suite_runner.suites import DEFAULT_SUITE_TIMEOUT, Suite, execute, from_mapping, history, signature, suite_timeout
 from dsdd.workspace import Product, Repo
 from types import SimpleNamespace
 
@@ -117,3 +120,67 @@ Path("second.xml").write_text(
         self.assertNotEqual(first_key, reduced_key)
         self.assertNotEqual(first_key, changed_key)
         self.assertEqual(other_key, signature(other, self.candidates, {})[0])
+
+
+    def _hanging(self):
+        pids = self.home / "pids"
+        code = ("import subprocess, sys, time, os\n"
+                "child = subprocess.Popen(['sleep', '300'])\n"
+                f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{child.pid}}')\n"
+                "time.sleep(300)\n")
+        return replace(self.suite, command=(sys.executable, "-c", code)), pids
+
+    @staticmethod
+    def _alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def test_timeout_kills_the_group_and_records_an_incomplete_finished_attempt(self):
+        suite, pids = self._hanging()
+        started = time.monotonic()
+        with mock.patch.dict(os.environ, {"DSDD_SUITE_TIMEOUT": "1.5"}):
+            record = execute(self.store, self.product, "release", suite, self.candidates, {})
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((record["state"], record["complete"], record["timed_out"]), ("finished", False, True))
+        self.assertEqual(record["timeout_s"], 1.5)
+        self.assertIn("timed out after 1.5 s", record["diagnostic"])
+        self.assertLess(record["exit_code"], 0)
+        parent, grandchild = map(int, pids.read_text().split())
+        deadline = time.monotonic() + 5
+        while (self._alive(parent) or self._alive(grandchild)) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(self._alive(parent))
+        self.assertFalse(self._alive(grandchild))
+        log = (self.store.path / record["artifact_dir"] / "suite.log").read_text()
+        self.assertIn("timed out after 1.5 s", log)
+        stored = history(self.store, "release", next(iter((self.store.path / "attempts/release").iterdir())).name)
+        self.assertEqual(stored[-1]["diagnostic"], record["diagnostic"])
+        # the attempt is retryable and the worktree and locks are gone
+        self.assertEqual(list((self.store.path / "worktrees").glob("*")) if (self.store.path / "worktrees").exists() else [], [])
+        with mock.patch.dict(os.environ, {"DSDD_SUITE_TIMEOUT": "1.5"}):
+            again = execute(self.store, self.product, "release", suite, self.candidates, {}, retry=True)
+        self.assertNotEqual(again["id"], record["id"])
+
+    def test_timeout_does_not_change_definition_or_signature(self):
+        before = signature(self.suite, self.candidates, {})
+        with mock.patch.dict(os.environ, {"DSDD_SUITE_TIMEOUT": "7"}):
+            self.assertEqual(signature(self.suite, self.candidates, {}), before)
+        self.assertNotIn("timeout", before[1]["definition"])
+
+    def test_timeout_configuration(self):
+        self.assertEqual(suite_timeout({}), DEFAULT_SUITE_TIMEOUT)
+        self.assertEqual(suite_timeout({"DSDD_SUITE_TIMEOUT": "90"}), 90)
+        self.assertIsNone(suite_timeout({"DSDD_SUITE_TIMEOUT": "0"}))
+        for bad in ("abc", "-1", "nan", "inf"):
+            with self.assertRaises(Invalid):
+                suite_timeout({"DSDD_SUITE_TIMEOUT": bad})
+
+    def test_a_fast_suite_is_unaffected_by_the_timeout(self):
+        self.flag.write_text("complete")
+        with mock.patch.dict(os.environ, {"DSDD_SUITE_TIMEOUT": "60"}):
+            record = execute(self.store, self.product, "release", self.suite, self.candidates, {})
+        self.assertTrue(record["complete"])
+        self.assertNotIn("timed_out", record)
