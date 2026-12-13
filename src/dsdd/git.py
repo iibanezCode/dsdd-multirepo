@@ -24,6 +24,21 @@ def run(path: Path, *args: str, data=None, check=True) -> subprocess.CompletedPr
     return result
 
 
+# Process-local memo of reads that name an immutable object by its full SHA.
+# Only successful results are stored (never None or errors), the key carries the
+# repository, and nothing resolved by branch or ref name is ever cached.
+_FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_cache: dict[tuple, object] = {}
+
+
+def clear_cache() -> None:
+    _cache.clear()
+
+
+def _key(path: Path, *parts) -> tuple:
+    return (str(Path(path).resolve()), *parts)
+
+
 def text(result: subprocess.CompletedProcess) -> str:
     return result.stdout.decode(errors="surrogateescape").rstrip("\n")
 
@@ -52,9 +67,15 @@ def head_ref(path: Path) -> str | None:
 
 
 def resolve(path: Path, ref: str, *, required=True) -> str | None:
+    key = _key(path, "resolve", ref) if _FULL_SHA.fullmatch(ref) else None
+    if key in _cache:
+        return _cache[key]
     result = run(path, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}", check=False)
     if result.returncode == 0:
-        return text(result)
+        found = text(result)
+        if key is not None:
+            _cache[key] = found
+        return found
     if required:
         raise Blocked(f"Missing commit {ref} in {path}")
     return None
@@ -62,22 +83,35 @@ def resolve(path: Path, ref: str, *, required=True) -> str | None:
 
 def blob(path: Path, sha: str, name: str) -> bytes | None:
     relative_path(name, "Git path")
-    if not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", sha):
+    if not _FULL_SHA.fullmatch(sha):
         raise Invalid(f"Git reads require a full commit SHA: {sha}")
     resolve(path, sha)
-    entry = run(path, "ls-tree", "-z", sha, "--", name).stdout
-    if not entry:
-        return None
-    metadata = entry.split(b"\t", 1)[0].split()
-    if metadata[0] not in (b"100644", b"100755") or metadata[1] != b"blob":
-        raise Invalid(f"{name} at {sha} is not a regular file")
-    return run(path, "cat-file", "blob", metadata[2].decode()).stdout
+    entry_key = _key(path, "entry", sha, name)
+    oid = _cache.get(entry_key)
+    if oid is None:
+        entry = run(path, "ls-tree", "-z", sha, "--", name).stdout
+        if not entry:
+            return None
+        metadata = entry.split(b"\t", 1)[0].split()
+        if metadata[0] not in (b"100644", b"100755") or metadata[1] != b"blob":
+            raise Invalid(f"{name} at {sha} is not a regular file")
+        oid = _cache[entry_key] = metadata[2].decode()
+    content_key = _key(path, "blob", oid)
+    if content_key not in _cache:
+        _cache[content_key] = run(path, "cat-file", "blob", oid).stdout
+    return _cache[content_key]
 
 
 def files(path: Path, sha: str, *folders: str) -> list[str]:
-    return [name for name in text(run(
+    key = _key(path, "files", sha, folders) if _FULL_SHA.fullmatch(sha) else None
+    if key in _cache:
+        return list(_cache[key])
+    names = [name for name in text(run(
         path, "ls-tree", "-r", "--name-only", "-z", sha, "--", *folders
     )).split("\0") if name]
+    if key is not None:
+        _cache[key] = tuple(names)
+    return names
 
 
 def refs(path: Path, prefix: str) -> dict[str, str]:
