@@ -150,16 +150,17 @@ class Catalog:
     @classmethod
     def read(cls, root: Path, sha: str | None = None):
         folder = root / "specs"
-        names = git.files(root, sha, "specs") if sha else [
+        names = git.children(root, sha, "specs") if sha else [
             path.relative_to(root).as_posix() for path in folder.glob("*.md")
         ]
+        names = [name for name in sorted(names)
+                 if PurePosixPath(name).parent.as_posix() == "specs"
+                 and re.fullmatch(PREFIX, PurePosixPath(name).stem) and PurePosixPath(name).suffix == ".md"]
+        contents = git.blobs(root, sha, names) if sha else {}
         documents = {}
-        for name in sorted(names):
-            p = PurePosixPath(name)
-            if p.parent.as_posix() != "specs" or not re.fullmatch(PREFIX, p.stem) or p.suffix != ".md":
-                continue
-            content = git.blob(root, sha, name) if sha else inside(root, name).read_bytes()
-            documents[p.stem] = parse(content.decode(), name)
+        for name in names:
+            content = contents[name] if sha else inside(root, name).read_bytes()
+            documents[PurePosixPath(name).stem] = parse(content.decode(), name)
         return cls(documents)
 
     def require_valid(self):

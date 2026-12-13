@@ -81,25 +81,77 @@ def resolve(path: Path, ref: str, *, required=True) -> str | None:
     return None
 
 
-def blob(path: Path, sha: str, name: str) -> bytes | None:
-    relative_path(name, "Git path")
+def _listing(path: Path, sha: str, folder: str) -> dict[str, tuple[bytes, bytes, str]]:
+    """Direct children of a folder at a full SHA: name -> (mode, type, oid).
+
+    One ``ls-tree`` per (repository, commit, folder). The commit exists (the
+    caller resolved it) and its objects are immutable, so absent names are
+    answered from the same listing.
+    """
+    key = _key(path, "listing", sha, folder)
+    found = _cache.get(key)
+    if found is None:
+        found = {}
+        output = run(path, "ls-tree", "-z", sha, "--", *([folder + "/"] if folder else [])).stdout
+        for record in filter(None, output.split(b"\0")):
+            metadata, _, name = record.partition(b"\t")
+            mode, kind, oid = metadata.split()
+            found[name.decode(errors="surrogateescape")] = (mode, kind, oid.decode())
+        _cache[key] = found
+    return found
+
+
+def _full_sha(path: Path, sha: str) -> None:
     if not _FULL_SHA.fullmatch(sha):
         raise Invalid(f"Git reads require a full commit SHA: {sha}")
     resolve(path, sha)
-    entry_key = _key(path, "entry", sha, name)
-    oid = _cache.get(entry_key)
+
+
+def _entry(path: Path, sha: str, name: str) -> str | None:
+    relative_path(name, "Git path")
+    _full_sha(path, sha)
+    entry = _listing(path, sha, name.rpartition("/")[0]).get(name)
+    if entry is None:
+        return None
+    if entry[0] not in (b"100644", b"100755") or entry[1] != b"blob":
+        raise Invalid(f"{name} at {sha} is not a regular file")
+    return entry[2]
+
+
+def blob(path: Path, sha: str, name: str) -> bytes | None:
+    oid = _entry(path, sha, name)
     if oid is None:
-        entry = run(path, "ls-tree", "-z", sha, "--", name).stdout
-        if not entry:
-            return None
-        metadata = entry.split(b"\t", 1)[0].split()
-        if metadata[0] not in (b"100644", b"100755") or metadata[1] != b"blob":
-            raise Invalid(f"{name} at {sha} is not a regular file")
-        oid = _cache[entry_key] = metadata[2].decode()
+        return None
     content_key = _key(path, "blob", oid)
     if content_key not in _cache:
         _cache[content_key] = run(path, "cat-file", "blob", oid).stdout
     return _cache[content_key]
+
+
+def children(path: Path, sha: str, folder: str) -> list[str]:
+    """Paths directly inside a folder that are not trees, from one listing."""
+    relative_path(folder, "Git path")
+    _full_sha(path, sha)
+    return [name for name, (_, kind, _) in _listing(path, sha, folder).items() if kind != b"tree"]
+
+
+def blobs(path: Path, sha: str, names: list[str]) -> dict[str, bytes | None]:
+    """Like ``blob`` for several names, reading the uncached objects in one process."""
+    oids = {name: _entry(path, sha, name) for name in names}
+    missing = sorted({oid for oid in oids.values()
+                      if oid is not None and _key(path, "blob", oid) not in _cache})
+    if missing:
+        output = run(path, "cat-file", "--batch", data="".join(f"{oid}\n" for oid in missing).encode()).stdout
+        position = 0
+        for oid in missing:
+            end = output.index(b"\n", position)
+            header = output[position:end].split()
+            if len(header) != 3 or header[0].decode() != oid or header[1] != b"blob":
+                raise Blocked(f"Cannot read object {oid} in {path}")
+            size = int(header[2])
+            _cache[_key(path, "blob", oid)] = output[end + 1:end + 1 + size]
+            position = end + 1 + size + 1
+    return {name: None if oid is None else _cache[_key(path, "blob", oid)] for name, oid in oids.items()}
 
 
 def files(path: Path, sha: str, *folders: str) -> list[str]:
