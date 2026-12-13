@@ -318,6 +318,13 @@ class OpsCommandTests(Base):
         self.assertEqual(remaining, {waiting, live, no_lock, complete, foreign})
         self.assertEqual(self.state(complete), "complete")
 
+    def test_prune_dry_run_only_hints_when_there_is_something_to_archive(self):
+        empty = ops.run(self.product, self.store, prune_flag=True)
+        self.assertEqual(empty["candidates"], [])
+        self.assertNotIn("hint", empty)
+        self.make(["deliver", "r1", "--propose", "a"])
+        self.assertIn("hint", ops.run(self.product, self.store, prune_flag=True))
+
     def test_force_archives_operations_with_a_skill_request(self):
         waiting = self.make(["plan", "a", "T01", "s"], state="waiting-role", pending_role={"id": "x"})
         result = ops.run(self.product, self.store, prune_flag=True, yes=True, force=True)

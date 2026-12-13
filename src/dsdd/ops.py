@@ -128,7 +128,7 @@ def prune(store: Store, product: Path, *, apply=False, force=False) -> dict:
                     continue
             candidates.append(item)
     return {"dry_run": not apply, "archived" if apply else "candidates": candidates, "skipped": skipped,
-            **({} if apply else {"hint": "Re-run with --prune --yes to move them to the archive"})}
+            **({"hint": "Re-run with --prune --yes to move them to the archive"} if candidates and not apply else {})}
 
 
 def restore(store: Store, product: Path, operation: str) -> dict:
