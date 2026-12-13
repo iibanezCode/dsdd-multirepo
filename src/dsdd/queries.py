@@ -65,6 +65,14 @@ def status(product: Product, store: Store, selected: str | None, task_id: str | 
     rows = []
     eligible = []
     upcoming = []
+    recorded_findings = {}
+
+    def findings_of(proposal):
+        # One read per proposal: every task and repository shares the same record set.
+        if proposal.id not in recorded_findings:
+            recorded_findings[proposal.id] = proposals.findings(product, proposal)
+        return recorded_findings[proposal.id]
+
     for p in agreements:
         ordered = sorted(p.tasks.values(), key=lambda task: -task.get("priority", 0))
         for definition in ordered:
@@ -76,7 +84,7 @@ def status(product: Product, store: Store, selected: str | None, task_id: str | 
                     continue
                 repository = product.resolve_repo(repo)
                 state, sha = sprint_states[p.id, key, repo]
-                reasons = tasks.blockers(product, p, definition, repository) if state not in {"cancelled", "integrated"} else []
+                reasons = tasks.blockers(product, p, definition, repository, findings_of(p)) if state not in {"cancelled", "integrated"} else []
                 mapping = {"pending": "plan", "planning": "plan", "draft": "plan",
                            "planned": "implement", "implementing": "implement", "implemented": "integrate"}
                 row = {"proposal": p.id, "task": key, "repo": repo, "state": state,
@@ -95,7 +103,7 @@ def status(product: Product, store: Store, selected: str | None, task_id: str | 
     for p in agreements:
         closed = {entry.get("finding") for entry in p.data.get("decisions", [])
                   if entry.get("decision") not in {"deferred", "postponed"}}
-        relevant_findings.update({key: value for key, value in proposals.findings(product, p).items()
+        relevant_findings.update({key: value for key, value in findings_of(p).items()
                                   if key not in closed})
     recorded = product.harness
     executed = version.current()
