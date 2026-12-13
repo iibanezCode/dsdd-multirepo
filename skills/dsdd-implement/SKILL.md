@@ -30,7 +30,14 @@ do not request manual task results. To adopt a newer suite definition, start a
 new verification explicitly with `--new-verification`. A suite that declares
 `select` runs only the linked test files plus its guard, except for the last task
 of the repo in the proposal; add `--full-suite` to force the complete suite and
-do not edit `DSDD_SELECTED_FILES` (§4.7.3).
+do not edit `DSDD_SELECTED_FILES` (§4.7.3). `--retry` and `resume` keep the saved
+selection.
+
+Known limits of "last task of the repo": the decision reads the sibling tasks'
+state when `implement` runs. Two `implement` runs of siblings in parallel can both
+see the other as pending and both run selectively; a sibling cancelled later, or
+one `implemented` with an outdated agreement, is not reflected in an attempt already
+made. `deliver` always runs the complete suites and is the safety net for all three.
 
 When the task is implemented, run `workflow.py integrate REF TASK REPO --auto`
 without asking the user. The helper runs every integration check (dependencies
