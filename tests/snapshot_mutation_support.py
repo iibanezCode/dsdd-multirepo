@@ -28,6 +28,7 @@ def mutate_proposal():
       if type(old)==type(new) and old==new:continue
       total+=1; data=copy.deepcopy(original);setval(data,path,new)
       try:
+       git.clear_cache()
        with mock.patch.object(snapshot,'_harness',return_value={'version':'0','commit':None,'local_changes':False,'dirty_hash':None}),mock.patch.object(git,'files',side_effect=lambda root,head,folder: [] if folder=='release' or folder.endswith('spec-deltas') else ['propose/alpha/propose.yaml']),mock.patch.object(git,'run',return_value=SimpleNamespace(stdout=(sha+'\n').encode())),mock.patch.object(git,'resolve',return_value=sha),mock.patch.object(proposals,'read_mapping',return_value=data),mock.patch.object(snapshot,'read_mapping',return_value=data),mock.patch.object(proposals,'_change_set',return_value={}),mock.patch.object(tasks,'task_status',return_value=('pending',None)),mock.patch.object(proposals,'findings',return_value={}):
         value=snapshot.run(product, consistency=False);validate(value,schema)
         try:
@@ -66,6 +67,7 @@ def mutate_plan():
       total+=1;data=copy.deepcopy(original);setval(data,path,new)
       try:
        def files(root,head,folder):return [] if folder=='release' else ['propose/alpha/propose.yaml'] if folder=='propose' else [folder]
+       git.clear_cache()
        with mock.patch.object(snapshot,'_harness',return_value={'version':'0','commit':None,'local_changes':False,'dirty_hash':None}),mock.patch.object(git,'files',side_effect=files),mock.patch.object(git,'resolve',return_value=a),mock.patch.object(proposals,'frozen',return_value=p),mock.patch.object(tasks,'state_at',side_effect=lambda p,r,t,sha:data if sha==a else None),mock.patch.object(derived,'read_mapping',return_value=data),mock.patch.object(proposals,'findings',return_value={}):
         value=snapshot.run(product, consistency=False);validate(value,schema)
       except Exception as exc:out.append({'path':'.'.join(map(str,path)),'value':new,'exception':type(exc).__name__,'message':str(exc)})
@@ -95,6 +97,7 @@ def mutate_findings():
       if type(old)==type(new) and old==new:continue
       total+=1;data=copy.deepcopy(original);setval(data,path,new)
       try:
+       git.clear_cache()
        with mock.patch.object(snapshot,'_harness',return_value={'version':'0','commit':None,'local_changes':False,'dirty_hash':None}),mock.patch.object(git,'files',side_effect=lambda root,head,folder: [] if folder=='release' else ['propose/alpha/propose.yaml']),mock.patch.object(git,'resolve',return_value=a),mock.patch.object(git,'refs',return_value={}),mock.patch.object(proposals,'frozen',return_value=p),mock.patch.object(tasks,'task_status',return_value=('pending',None)),mock.patch.object(proposals,'read_mapping',return_value=data),mock.patch.object(derived,'read_mapping',return_value=data):
         value=snapshot.run(product, consistency=False);validate(value,schema)
       except Exception as exc:out.append({'path':'.'.join(map(str,path)),'value':new,'exception':type(exc).__name__,'message':str(exc)})
@@ -136,6 +139,7 @@ def mutate_release():
     for path,new,value in _mutants(data):
         total+=1
         try:
+            git.clear_cache()
             with mock.patch.object(snapshot,'_harness',return_value={'version':'0','commit':None,'local_changes':False,'dirty_hash':None}), mock.patch.object(git,'files',side_effect=lambda root,head,folder: ['release/r/release.yaml'] if folder=='release' else []),mock.patch.object(snapshot,'read_mapping',return_value=value):
                 result=snapshot.run(product, consistency=False);validate(result,schema)
         except Exception as exc: failures.append({'path':path,'value':new,'exception':type(exc).__name__,'message':str(exc)})

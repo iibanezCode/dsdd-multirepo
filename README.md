@@ -27,6 +27,17 @@ Run the fixture tests with PyYAML installed:
 PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
+Run the tests with Python 3.14: PyYAML 6.0.3 ships libyaml (the C loader that
+`storage.py` uses when available) for 3.14 but not for 3.15, and the scripts
+declare `requires-python = ">=3.11,<3.15"` so `uv run --script` picks a
+compatible interpreter. Without libyaml the loader falls back to pure Python
+with the same behaviour, only slower.
+
+```sh
+PYTHONPATH=src uv run --no-project --python 3.14 --with PyYAML==6.0.3 \
+    python -m unittest discover -s tests -v
+```
+
 ## Development checkout
 
 Work on DSDD from this standalone checkout. Products consume these skill
