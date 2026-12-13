@@ -1,5 +1,7 @@
 """Selective test execution at the end of `implement`: opt-in, mapping, signature, re-verification."""
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import asdict
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -8,13 +10,14 @@ import json
 import os
 import sys
 
+from dsdd.cli import main as cli_main
 from dsdd import git, proposals, tasks, workspace
 from dsdd.errors import Blocked, Invalid
 from dsdd.points import Link
 from dsdd.storage import Store, yaml_bytes, yaml_data
 from dsdd.suite_runner import suites
-from dsdd.suite_runner.suites import (SELECTED_ENV, Select, SelectiveSuite, Suite, expand_guard, from_mapping,
-                                      map_links, plan_selection, signature)
+from dsdd.suite_runner.suites import (SELECTED_ENV, Select, SelectiveSuite, Suite, from_mapping,
+                                      map_links, plan_selection, resolve_guard, signature)
 import test_workflow as workflow_fixture
 
 GOLDEN_DEFINITION = {
@@ -64,9 +67,23 @@ class BackwardCompatibilityTests(TestCase):
                        {"mapper": "path", "guard": [1]}, {"mapper": "path", "guard": ["a", "a"]}):
             with self.assertRaises(Invalid, msg=select):
                 from_mapping({"default": {**base, "select": select}}, "server")
-        with self.assertRaisesRegex(Invalid, "must reference"):
-            from_mapping({"default": {"command": ["pytest"], "junit": ["r.xml"],
-                                      "select": {"mapper": "path"}}}, "server")
+        for guard in (["."], ["./"], ["*"], ["**"], ["**/*"], ["./*"]):
+            with self.assertRaisesRegex(Invalid, "whole repository", msg=guard):
+                from_mapping({"default": {**base, "select": {"mapper": "path", "guard": guard}}}, "server")
+        for command in (["pytest"], ["sh", "-c", "pytest $DSDD_SELECTED_FILES"],
+                        ["sh", "-c", "pytest ${DSDD_SELECTED_FILES}"]):
+            with self.assertRaisesRegex(Invalid, "literal", msg=command):
+                from_mapping({"default": {"command": command, "junit": ["r.xml"],
+                                          "select": {"mapper": "path"}}}, "server")
+        for command in (["sh", "-c", 'pytest "${DSDD_SELECTED_FILES:-}"'],
+                        ["sh", "-c", 'pytest "-x ${DSDD_SELECTED_FILES:-}"'],
+                        ["sh", "-c", "pytest '${DSDD_SELECTED_FILES:-}'"]):
+            with self.assertRaisesRegex(Invalid, "inside quotes", msg=command):
+                from_mapping({"default": {"command": command, "junit": ["r.xml"],
+                                          "select": {"mapper": "path"}}}, "server")
+        # Quotes elsewhere in the script do not matter, only around the token.
+        from_mapping({"default": {"command": ["sh", "-c", 'cd "x" && pytest ${DSDD_SELECTED_FILES:-}'],
+                                  "junit": ["r.xml"], "select": {"mapper": "path"}}}, "server")
         suite = from_mapping({"default": {**base, "select": {"mapper": "path"}}}, "server")["default"]
         self.assertEqual(suite.select, Select("path", ()))
         self.assertEqual(asdict(suite)["select"], {"mapper": "path", "guard": ()})
@@ -240,7 +257,7 @@ class ExecuteEnvironmentTests(TestCase):
         self.suite = SelectiveSuite("server", "default",
                                     ("sh", "-c", f"{sys.executable} run.py ${{DSDD_SELECTED_FILES:-}}"), (0,),
                                     ("r.xml",), (), (), (), True,
-                                    Select("pytest-module", ("tests/test_guard*.py", "tests/test_nomatch*.py")))
+                                    Select("pytest-module", ("tests/test_guard*.py",)))
 
     def run_suite(self, selection, suite=None, **kwargs):
         return suites.execute(self.store, self.product, "ns", suite or self.suite, self.candidates, SCOPE,
@@ -254,6 +271,7 @@ class ExecuteEnvironmentTests(TestCase):
         self.assertEqual([test["classname"] for test in record["tests"]],
                          ["tests/test_a.py", "tests/test_guard1.py", "tests/test_guard2.py"])
         self.assertEqual(record["selection"]["guard_files"], ["tests/test_guard1.py", "tests/test_guard2.py"])
+        self.assertEqual(record["inputs"]["selection"]["guard"], ["tests/test_guard*.py"])
         self.assertEqual(record["selection"]["executed"], 3)
         self.assertEqual(record["selection"]["mode"], "linked")
         self.assertEqual(record["inputs"]["selection"]["files"], ["tests/test_a.py"])
@@ -278,10 +296,61 @@ class ExecuteEnvironmentTests(TestCase):
         self.assertTrue(record["complete"])
         self.assertIn("SEL=[unset]", (self.store.path / record["artifact_dir"] / "suite.log").read_text())
 
-    def test_expand_guard(self):
-        self.assertEqual(expand_guard(self.repo, ["tests/test_guard*.py", "tests/none*.py", "tests/test_a.py"]),
-                         ["tests/test_a.py", "tests/test_guard1.py", "tests/test_guard2.py"])
-        self.assertEqual(expand_guard(self.repo, ["tests/none*.py"]), [])
+    def test_resolve_guard(self):
+        tree = ["tests/test_a.py", "tests/test_guard1.py", "tests/test_guard2.py", "-odd.py", "tests/.hidden.py"]
+        self.assertEqual(resolve_guard(tree, ["tests/test_guard*.py", "tests/test_a.py"]),
+                         (["tests/test_a.py", "tests/test_guard1.py", "tests/test_guard2.py"], None))
+        self.assertEqual(resolve_guard(tree, ["tests/*.py"])[0],
+                         ["tests/test_a.py", "tests/test_guard1.py", "tests/test_guard2.py"])  # dotfile skipped
+        self.assertEqual(resolve_guard(tree, ["*.py"]), (["./-odd.py"], None))  # option-looking name prefixed
+        self.assertEqual(resolve_guard(tree, ["tests/test_guard*.py", "tests/none*.py"]),
+                         ([], "guard pattern matched nothing: tests/none*.py"))
+        files, reason = resolve_guard([*tree, "tests/test_guard 3.py"], ["tests/test_guard*.py"])
+        self.assertEqual(files, [])
+        self.assertIn("whitespace", reason)
+
+    def test_guard_that_matches_nothing_or_has_blanks_falls_back_to_full(self):
+        suite = SelectiveSuite("server", "default", ("sh", "-c", "x ${DSDD_SELECTED_FILES:-}"), (0,), ("r.xml",),
+                               (), (), (), True, Select("pytest-module", ("tests/test_guard*.py", "gone/*.py")))
+        tree = git.files(self.repo, self.candidates["server"])
+        chosen = plan_selection(suite, [link("tests.test_a")], last_task=False, full_suite=False, tree=tree)
+        self.assertEqual(chosen, {"mode": "full", "reason": "guard pattern matched nothing: gone/*.py"})
+        blanks = plan_selection(self.suite, [link("tests.test_a")], last_task=False, full_suite=False,
+                                tree=[*tree, "tests/test_guard 3.py"])
+        self.assertEqual(blanks["mode"], "full")
+        self.assertIn("whitespace", blanks["reason"])
+        # Executing a linked selection whose guard cannot be resolved is a recorded failure, never a silent skip.
+        forced = {"mode": "linked", "files": ["tests/test_a.py"], "guard": ["gone/*.py"], "reason": None}
+        record = self.run_suite(forced, suite)
+        self.assertFalse(record["complete"])
+        self.assertIn("guard pattern matched nothing", record["diagnostic"])
+
+    def test_option_looking_guard_file_is_prefixed_when_executed(self):
+        (self.repo / "-odd.py").write_text("")
+        sha = git.commit(self.repo, ["-odd.py"], "test: odd name")
+        self.candidates = {"server": sha}
+        suite = SelectiveSuite("server", "default", self.suite.command, (0,), ("r.xml",), (), (), (), True,
+                               Select("pytest-module", ("*.py",)))
+        selection = plan_selection(suite, [link("tests.test_a")], last_task=False, full_suite=False,
+                                   tree=git.files(self.repo, sha))
+        record = self.run_suite(selection, suite)
+        self.assertIn("./-odd.py", [test["classname"] for test in record["tests"]])
+
+    def test_deliver_runs_the_complete_suite_without_the_variable(self):
+        from dsdd import deliver
+        key = ("server", "default")
+        delivery = SimpleNamespace(suites={key: self.suite}, suite_contracts={key: SCOPE}, points={},
+                                   candidates=self.candidates, parent="specs")
+        real = suites.execute
+        with mock.patch.object(suites, "execute", wraps=real) as spy, \
+                mock.patch.dict(os.environ, {SELECTED_ENV: "tests/exported.py"}):
+            output = deliver._records(self.store, "release", delivery, run=self.product)
+        self.assertNotIn("selection", spy.call_args.kwargs)
+        record = output[key]
+        self.assertTrue(record["complete"], record.get("diagnostic"))
+        self.assertEqual(record["tests"], [])  # the runner received no file arguments
+        self.assertNotIn("selection", record)
+        self.assertNotIn("selection", record["inputs"])
 
 
 class SelectiveWorkflowTests(TestCase):
@@ -305,7 +374,7 @@ class SelectiveWorkflowTests(TestCase):
         manifest["repos"][1]["suites"] = {"default": {
             "command": ["sh", "-c", 'exec "$0" gen.py ${DSDD_SELECTED_FILES:-}', sys.executable],
             "junit": ["report.xml"],
-            "select": {"mapper": "pytest-module", "guard": ["tests/test_guard*.py", "tests/test_nomatch*.py"]}}}
+            "select": {"mapper": "pytest-module", "guard": ["tests/test_guard*.py"]}}}
         fixture.manifest.write_bytes(yaml_bytes(manifest))
         fixture.cli("setup", "--manifest", fixture.manifest, "--confirm")
 
@@ -377,7 +446,7 @@ class SelectiveWorkflowTests(TestCase):
             self.plan_and_implement("T01")
             (first,) = self.attempts()
             self.assertEqual(first["selection"]["mode"], "linked")
-            self.assertEqual(self.ran(first), ["tests.test_a", "tests.test_guard1"])  # empty guard glob ignored
+            self.assertEqual(self.ran(first), ["tests.test_a", "tests.test_guard1"])  
             self.assertEqual(first["inputs"]["selection"]["files"], ["tests/test_a.py"])
             self.assertTrue(first["complete"])
             self.reverify("T01")  # T02 still unimplemented: the recorded decision and the state agree
@@ -412,13 +481,74 @@ class SelectiveWorkflowTests(TestCase):
         self.assertNotIn("selection", attempt["inputs"])
         self.assertEqual(self.ran(attempt), ["tests.test_a", "tests.test_guard1"])
 
-    def test_retry_reuses_selection_and_full_attempt_is_not_reused(self):
+    def test_full_attempt_is_not_reused_as_selective(self):
         self.propose()
         self.plan_and_implement("T01")
         self.fixture.cli("implement", "sel", "T01", "server", "--new-verification", "--full-suite")
-        kinds = sorted(a["selection"]["mode"] for a in self.attempts())
-        self.assertEqual(kinds, ["full", "linked"])
+        self.assertEqual(sorted(a["selection"]["mode"] for a in self.attempts()), ["full", "linked"])
         self.assertEqual(len({a["inputs"].get("selection") is None for a in self.attempts()}), 2)
+
+    def test_retry_keeps_the_saved_selection_after_a_sibling_changes_state(self):
+        self.propose()
+        self.plan_and_implement("T01")
+        (first,) = self.attempts()
+        self.assertEqual(first["selection"]["mode"], "linked")
+        # The sibling is now "implemented": a recomputation would pick the full suite.
+        with mock.patch.object(tasks, "_last_repo_task", return_value=True) as last:
+            # One invocation only: `--retry` re-runs the suite on every resume, and the role
+            # request that follows (the plan assessment) is not what this test is about.
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                cli_main(["--root", str(self.fixture.docs), "--state-dir", str(self.fixture.state), "--json",
+                          "implement", "sel", "T01", "server", "--new-verification", "--retry"])
+        last.assert_not_called()
+        attempts = self.attempts()
+        self.assertEqual(len(attempts), 2)  # same signature, run again
+        self.assertEqual({a["selection"]["mode"] for a in attempts}, {"linked"})
+        self.assertEqual(attempts[1]["retry_of"], first["id"])
+        self.assertEqual(self.ran(attempts[1]), self.ran(first))
+        # Without --retry the decision is recomputed from the new state: the full suite.
+        with mock.patch.object(tasks, "_last_repo_task", return_value=True):
+            self.fixture.cli("implement", "sel", "T01", "server", "--new-verification")
+        self.assertIn("full", {a["selection"]["mode"] for a in self.attempts()})
+
+    def test_incoherent_saved_selection_is_recomputed_and_says_why(self):
+        suite = selective()
+        links = [link("tests.test_a"), link("tests.test_b")]
+        store = mock.Mock()
+        operation = {"steps": {"selection": {"default": {"mode": "linked", "files": ["tests/test_a.py"],
+                                                           "guard": ["tests/test_guard*.py"]}}}}
+        computed = {"mode": "linked", "files": ["tests/test_a.py", "tests/test_b.py"],
+                    "guard": ["tests/test_guard*.py"], "reason": None}
+        decision = tasks._decide_selection(store, operation, "ns", suite, links, retry=False, full_suite=False,
+                                           compute=lambda: computed)
+        self.assertEqual(decision["files"], computed["files"])
+        self.assertIn("not coherent", decision["recomputed"])
+        again = tasks._decide_selection(store, operation, "ns", suite, links, retry=False, full_suite=False,
+                                        compute=lambda: self.fail("saved decision must be reused"))
+        self.assertEqual(again, decision)
+
+    def test_guard_matching_nothing_runs_the_full_suite_with_the_reason(self):
+        self.propose()
+        original = self.fixture.handler
+
+        def agent(role, inputs, cwd):
+            result = original(role, inputs, cwd)
+            result["files"] = [entry for entry in result["files"] if "guard" not in entry["path"]]
+            return result
+        self.fixture.handler = agent
+        self.plan_and_implement("T01")
+        (attempt,) = self.attempts()
+        self.assertEqual(attempt["selection"], {"mode": "full",
+                                                "reason": "guard pattern matched nothing: tests/test_guard*.py"})
+        self.assertEqual(self.ran(attempt), ["tests.test_a"])
+
+    def test_siblings_pending_on_each_other_both_run_selectively(self):
+        # Documented behavior: while neither sibling is implemented each sees the other as pending.
+        proposal = SimpleNamespace(tasks={("T01", "server"): {}, ("T02", "server"): {}})
+        repository = SimpleNamespace(name="server")
+        with mock.patch.object(tasks, "task_status", return_value=("planned", None)):
+            self.assertFalse(tasks._last_repo_task(None, proposal, repository, "T01"))
+            self.assertFalse(tasks._last_repo_task(None, proposal, repository, "T02"))
 
     def test_linked_test_missing_from_junit_is_named(self):
         self.propose()
@@ -434,15 +564,6 @@ class SelectiveWorkflowTests(TestCase):
         self.fixture.cli("plan", "sel", "T01", "server", "--file", self.plans["T01"], "--close")
         blocked = self.fixture.cli("implement", "sel", "T01", "server", exit=3)
         self.assertIn("selected test missing in JUnit: tests.test_a::test_ok", blocked["error"])
-
-
-class DeliverStaysFullTests(TestCase):
-    def test_deliver_and_other_callers_pass_no_selection(self):
-        import inspect
-        from dsdd import deliver, onboarding
-        for module in (deliver, onboarding):
-            self.assertNotIn("selection=", inspect.getsource(module))
-        self.assertEqual(inspect.signature(suites.execute).parameters["selection"].default, None)
 
 
 if __name__ == "__main__":
