@@ -31,8 +31,41 @@ _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _cache: dict[tuple, object] = {}
 
 
+# Read-only commands may open a ref snapshot: every repository's refs are read
+# once (``for-each-ref``) and branch lookups inside the scope are answered from
+# it. It exists only while the context is open and is never shared across
+# commands or processes; outside it every ref name goes to git.
+_snapshot: dict[str, list[tuple[str, str, str]]] | None = None
+_SAFE_REF = re.compile(r"refs/[A-Za-z0-9._/-]+")
+
+
+@contextmanager
+def ref_snapshot():
+    global _snapshot
+    if _snapshot is not None:
+        yield
+        return
+    _snapshot = {}
+    try:
+        yield
+    finally:
+        _snapshot = None
+
+
+def _snapshot_refs(path: Path) -> dict[str, tuple[str, str]] | None:
+    if _snapshot is None:
+        return None
+    key = str(Path(path).resolve())
+    if key not in _snapshot:
+        output = text(run(path, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(objecttype)"))
+        _snapshot[key] = sorted(tuple(line.split("\0")) for line in output.splitlines() if line)
+    return _snapshot[key]
+
+
 def clear_cache() -> None:
     _cache.clear()
+    if _snapshot is not None:
+        _snapshot.clear()
 
 
 def _key(path: Path, *parts) -> tuple:
@@ -70,6 +103,21 @@ def resolve(path: Path, ref: str, *, required=True) -> str | None:
     key = _key(path, "resolve", ref) if _FULL_SHA.fullmatch(ref) else None
     if key in _cache:
         return _cache[key]
+    if key is None and _SAFE_REF.fullmatch(ref) and ".." not in ref and not ref.endswith((".lock", "/", ".")):
+        listed = _snapshot_refs(path)
+        if listed is not None:
+            known = {name: (sha, kind) for name, sha, kind in listed}
+            # git's lookup order for a name written as refs/...
+            for candidate in (ref, f"refs/{ref}", f"refs/tags/{ref}", f"refs/heads/{ref}",
+                              f"refs/remotes/{ref}", f"refs/remotes/{ref}/HEAD"):
+                if candidate in known:
+                    if known[candidate][1] == "commit":
+                        return known[candidate][0]
+                    break
+            else:
+                if required:
+                    raise Blocked(f"Missing commit {ref} in {path}")
+                return None
     result = run(path, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}", check=False)
     if result.returncode == 0:
         found = text(result)
@@ -79,6 +127,18 @@ def resolve(path: Path, ref: str, *, required=True) -> str | None:
     if required:
         raise Blocked(f"Missing commit {ref} in {path}")
     return None
+
+
+def last_commit(path: Path, ref: str, name: str) -> str:
+    """Newest commit reachable from ``ref`` that touches ``name``.
+
+    ``git log`` only prints commits it has read, so a full SHA it returns is a
+    known commit and need not be resolved again.
+    """
+    found = text(run(path, "log", "-1", "--format=%H", ref, "--", name))
+    if _FULL_SHA.fullmatch(found):
+        _cache[_key(path, "resolve", found)] = found
+    return found
 
 
 def _listing(path: Path, sha: str, folder: str) -> dict[str, tuple[bytes, bytes, str]]:
@@ -181,6 +241,9 @@ def files(path: Path, sha: str, *folders: str) -> list[str]:
 
 
 def refs(path: Path, prefix: str) -> dict[str, str]:
+    listed = _snapshot_refs(path) if _SAFE_REF.fullmatch(prefix) and prefix.endswith("/") else None
+    if listed is not None:
+        return {name: sha for name, sha, _ in listed if name.startswith(prefix)}
     output = text(run(path, "for-each-ref", "--format=%(refname) %(objectname)", prefix))
     return dict(line.split(" ", 1) for line in output.splitlines() if line)
 

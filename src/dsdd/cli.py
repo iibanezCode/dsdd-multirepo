@@ -355,7 +355,8 @@ def _dispatch(args, product, cwd, store, operation):
                                exceptions=_list(path(args.exceptions), "exceptions"), confirmation=args.confirm,
                                close_confirmation=args.confirm_close)
     if command == "status":
-        return queries.status(product, store, args.proposal, args.task, args.repo, next_only=args.next)
+        with git.ref_snapshot():
+            return queries.status(product, store, args.proposal, args.task, args.repo, next_only=args.next)
     if command == "validate":
         return queries.validate(product, store, args.proposal, args.task, args.repo)
     raise Invalid(f"Unknown operation: {command}")

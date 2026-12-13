@@ -55,7 +55,7 @@ def frozen(product: Product, ref: str, *, at: str | None = None) -> Proposal:
     data = read_mapping(product.root, head, target)
     if not data or data.get("state") != "frozen":
         raise Blocked(f"Proposal {ref} has no frozen revision")
-    revision = git.text(git.run(product.root, "log", "-1", "--format=%H", head, "--", target))
+    revision = git.last_commit(product.root, head, target)
     directory = f"{location(ref)}/spec-deltas"
     deltas = git.blobs(product.root, revision,
                        [name for name in git.files(product.root, revision, directory) if name.endswith(".md")])
