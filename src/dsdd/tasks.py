@@ -8,6 +8,7 @@ import uuid
 
 from . import agents, contracts, git, plan_document, proposals, scope
 from .errors import Blocked, Invalid
+from .catalog import Effect
 from .points import JUnit_name, Link, Point, evaluate, point_signature
 from .publish import read_mapping
 from .storage import Store, digest, identifier, inside, relative_path, sequence, string, yaml_bytes, yaml_data
@@ -94,15 +95,44 @@ def _worktree(product: Product, store: Store, proposal: proposals.Proposal, repo
     return target
 
 
-def _agreement(proposal: proposals.Proposal, definition: dict) -> str:
+def _agreement(proposal: proposals.Proposal, definition: dict, *, positions: bool = False) -> str:
+    """Fingerprint of what a task agreed to: its definition, cases, points and contracts.
+
+    Where an item sits in its delta is not part of the agreement: a review that adds evidence
+    lines above a case moves it without changing it. ``positions`` reproduces the fingerprint
+    that plans sealed before this rule carry.
+    """
     cases = set(definition.get("cases", []))
     relevant = {key: point for key, point in proposal.points.items()
                 if point.case in cases and definition["repo"] in point.participants}
     contracts = {p.contract for p in relevant.values() if p.contract}
+
+    def shown(change):
+        if positions:
+            return repr(change)
+        return repr(Effect(*(replace(item, line=0) if item else None for item in (change.before, change.after))))
+
     return digest([definition,
-                   {key: repr(change) for key, change in proposal.changes.items() if key in cases},
+                   {key: shown(change) for key, change in proposal.changes.items() if key in cases},
                    {key: repr(point) for key, point in relevant.items()},
                    {key: proposal.contracts[key] for key in contracts}])
+
+
+def agreement_matches(product, proposal: proposals.Proposal, definition: dict, plan: dict) -> bool:
+    """Whether a sealed plan still holds the agreement of the current proposal."""
+    sealed = plan.get("agreement")
+    if sealed in (_agreement(proposal, definition), _agreement(proposal, definition, positions=True)):
+        return True
+    revision = plan.get("revision")
+    if product is None or not isinstance(revision, str) or revision == proposal.revision:
+        return False
+    try:
+        earlier = proposals.frozen(product, proposal.id, at=revision)
+    except (Blocked, Invalid):
+        return False
+    before = plan.get("task_definition") or definition
+    return (sealed == _agreement(earlier, before, positions=True)
+            and _agreement(earlier, before) == _agreement(proposal, definition))
 
 
 def _approved_integrations(repo: Repo, destination: str) -> list[tuple[str, str]]:
@@ -183,8 +213,8 @@ def integration_approved(proposal, repo, task, candidate, plan):
     return False
 
 
-def agreement_usable(proposal, definition, plan, repo, replacement_ready=None):
-    if plan.get("agreement") == _agreement(proposal, definition):
+def agreement_usable(proposal, definition, plan, repo, replacement_ready=None, product=None):
+    if agreement_matches(product, proposal, definition, plan):
         return True
     if plan.get("task_definition") != definition:
         return False
@@ -534,7 +564,7 @@ def _include_dependencies(product, store, proposal, repository, task, definition
         state = state_at(proposal, repository, need, source)
         dependency_definition = proposal.tasks[need, repository.name]
         if (not state or state.get("state") != "implemented"
-                or not agreement_usable(proposal, dependency_definition, state, repository.name)
+                or not agreement_usable(proposal, dependency_definition, state, repository.name, product=product)
                 or not isinstance(state.get("tested"), str)
                 or not git.resolve(repository.path, state["tested"], required=False)
                 or not git.ancestor(repository.path, state["tested"], source)):
@@ -597,7 +627,7 @@ def _dependency_bases(product, store, proposal, repository, task, definition):
         state = state_at(proposal, repository, need, source)
         dependency = proposal.tasks[need, repository.name]
         if (not state or state.get("state") != "implemented"
-                or not agreement_usable(proposal, dependency, state, repository.name)
+                or not agreement_usable(proposal, dependency, state, repository.name, product=product)
                 or not isinstance(state.get("tested"), str)
                 or not git.resolve(repository.path, state["tested"], required=False)
                 or not git.ancestor(repository.path, state["tested"], source)):
@@ -807,7 +837,7 @@ def plan(product: Product, store: Store, operation: dict, ref: str, task: str, r
         role = "plan-verifier"
         previous_phases = {phase["id"]: phase for phase in old["phases"]} if old else {}
         changed = git.changed(repository.path, old["base"], base) if old and old["base"] != base else set()
-        same_agreement = old and old.get("agreement") == data["agreement"]
+        same_agreement = old and agreement_matches(product, proposal, definition, old)
         complete = []
         verified = []
         prior_reviews = (old or {}).get("phase_reviews", {})
@@ -883,11 +913,11 @@ def implement(product: Product, store: Store, operation: dict, ref: str, task: s
         raise Blocked(f"{ref}/{task}/{repo} needs a closed plan")
     if new_verification and not git.clean(cwd):
         raise Blocked(f"Preserve local changes before starting a new verification: {cwd}")
-    if data["state"] == "implemented" and not new_verification and git.clean(cwd) and data["agreement"] == _agreement(proposal, definition):
+    if data["state"] == "implemented" and not new_verification and git.clean(cwd) and agreement_matches(product, proposal, definition, data):
         git.run(repository.path, "update-ref", f"refs/dsdd/provenance/{ref}/{task}/{repo}/{current}", current)
         return {"proposal": ref, "task": task, "repo": repo, "state": "implemented", "commit": current}
     plan_document.verify(data, git.blob(repository.path, current, markdown_path(ref, task)))
-    if data["agreement"] != _agreement(proposal, definition):
+    if not agreement_matches(product, proposal, definition, data):
         raise Blocked(f"The agreement for {task} changed. Reverify its plan.")
     if data.get("dependencies", {}) != dependencies:
         raise Blocked(f"Dependencies for {task}/{repo} changed. Reverify its plan.")
@@ -1151,7 +1181,7 @@ def integrate(product: Product, store: Store, ref: str, task: str, repo: str, ap
                 and not git.ancestor(repository.path, other_sha, destination)):
             raise Blocked(f"Integration would introduce unapproved task provenance: {provenance}")
     plan = state_at(proposal, repository, task, source)
-    if not plan or plan["state"] != "implemented" or not agreement_usable(proposal, definition, plan, repo):
+    if not plan or plan["state"] != "implemented" or not agreement_usable(proposal, definition, plan, repo, product=product):
         raise Blocked(f"{ref}/{task}/{repo} needs current implementation evidence")
     tested = plan.get("tested")
     if not isinstance(tested, str) or not git.resolve(repository.path, tested, required=False):

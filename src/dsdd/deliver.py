@@ -145,13 +145,13 @@ def _candidate_plans(product, proposals_list, candidates, previous_candidates=No
                     other = tasks.state_at(proposal, repository, other_id, sha)
                     tested = other.get("tested") if other else None
                     return bool(other and other.get("state") == "implemented"
-                                and other.get("agreement") == tasks._agreement(proposal, other_definition)
+                                and tasks.agreement_matches(product, proposal, other_definition, other)
                                 and isinstance(tested, str) and git.resolve(repository.path, tested, required=False)
                                 and git.ancestor(repository.path, tested, sha)
                                 and tasks.integration_approved(proposal, repository, other_id, sha, other))
                 tested = plan.get("tested") if plan else None
                 if (not plan or plan.get("state") != "implemented"
-                        or not tasks.agreement_usable(proposal, definition, plan, repo, replacement_ready)
+                        or not tasks.agreement_usable(proposal, definition, plan, repo, replacement_ready, product)
                         or not isinstance(tested, str) or not git.resolve(repository.path, tested, required=False)
                         or not git.ancestor(repository.path, tested, sha)):
                     raise Blocked(f"{repo}: candidate does not contain current implementation of {proposal.id}/{task_id}")
