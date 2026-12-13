@@ -1,7 +1,7 @@
 """Versioned configuration and local operation storage."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile
@@ -109,6 +109,11 @@ def atomic(path: Path, content: bytes) -> None:
             temp.unlink(missing_ok=True)
 
 
+# A `running` record with no lock file at all (the process died before taking
+# the lock, or never reached it) is treated as orphaned once it is this old.
+ORPHAN_AGE_MINUTES = 60
+
+
 class Store:
     def __init__(self, path: Path | None = None):
         default = Path.home() / ".local" / "state" / "dsdd"
@@ -139,12 +144,56 @@ class Store:
                 raise Blocked(f"Already running: {name}") from error
             yield
 
+    def lock_path(self, name: str) -> Path:
+        return self.path / "locks" / f"{digest(name)}.lock"
+
+    def lock_state(self, name: str) -> str:
+        """Probe a lock without creating it: "absent", "free" or "held".
+
+        Unlike :meth:`lock` this never creates the file or its directory, and
+        the shared lock is dropped as soon as the descriptor is closed.
+        """
+        try:
+            fd = os.open(self.lock_path(name), os.O_RDONLY)
+        except FileNotFoundError:
+            return "absent"
+        except OSError:
+            return "held"
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "held"
+            except OSError:
+                return "held"
+            return "free"
+        finally:
+            os.close(fd)
+
+    def orphaned(self, record: dict, *, age_fallback=True, at: datetime | None = None) -> bool:
+        """True when a `running` record has no live process behind it."""
+        if not isinstance(record, dict) or record.get("state") != "running" or not isinstance(record.get("id"), str):
+            return False
+        state = self.lock_state(f"operation/{record['id']}")
+        if state != "absent":
+            return state == "free"
+        if not age_fallback:
+            return False
+        try:
+            updated = datetime.fromisoformat(str(record["updated"]).replace("Z", "+00:00"))
+            if updated.utcoffset() is None:
+                return False
+        except (KeyError, ValueError):
+            return False
+        return (at or datetime.now(timezone.utc)) - updated > timedelta(minutes=ORPHAN_AGE_MINUTES)
+
     def start(self, command: str, args: list[str], cwd: Path, product: Path | None,
-              *, task: str | None = None) -> str:
+              *, task: str | None = None, supersede_key: str | None = None) -> str:
         operation = uuid.uuid4().hex[:16]
         self.write(f"operations/{operation}.json", {
             "id": operation, "command": command, "args": args, "cwd": str(cwd.resolve()),
-            "product": str(product.resolve()) if product else None, "task": task, "updated": now(),
+            "product": str(product.resolve()) if product else None, "task": task,
+            "supersede_key": supersede_key, "updated": now(),
             "state": "running", "steps": {}, "answers": {},
         })
         return operation
@@ -165,6 +214,9 @@ class Store:
         for path in (self.path / "operations").glob("*.json"):
             record = self.operation(path.stem)
             if record["product"] == str(product) and record["state"] not in {"complete", "superseded"}:
+                if self.orphaned(record):
+                    record = {**record, "state": "interrupted",
+                              "blocker": record.get("blocker") or "Operation process is gone"}
                 out.append(record)
         return sorted(out, key=lambda operation: operation["updated"], reverse=True)
 
